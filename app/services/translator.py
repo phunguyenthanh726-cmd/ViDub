@@ -308,6 +308,27 @@ def _build_chat_completions_url(base_url: str) -> str:
     return f"{cleaned}/chat/completions"
 
 
+_RECOMMENDED_MODEL_RE = re.compile(
+    r"(?:update your code to use|please use|use)\s+(?:models/)?([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
+)
+
+
+def _extract_recommended_model_from_404(error_text: str, failed_model: str) -> Optional[str]:
+    """Parse replacement model name from provider deprecation 404 errors (e.g., Google AI Studio)."""
+    if not error_text:
+        return None
+    for match in _RECOMMENDED_MODEL_RE.finditer(error_text):
+        candidate = match.group(1).strip().rstrip(".,;:")
+        if (
+            candidate
+            and candidate.lower() != failed_model.lower()
+            and not candidate.lower().startswith(("the", "a", "an", "http"))
+        ):
+            return candidate
+    return None
+
+
 def _translate_llm(
     segments: list[Segment],
     *,
@@ -364,9 +385,17 @@ def _translate_llm(
 
             resp: Optional[httpx.Response] = None
             last_exc: Optional[Exception] = None
+            retried_deprecated_model = False
             for attempt in range(3):
                 try:
                     resp = client.post(endpoint, headers=headers, json=body)
+                    if resp.status_code == 404 and not retried_deprecated_model:
+                        replacement = _extract_recommended_model_from_404(resp.text, resolved_model)
+                        if replacement:
+                            resolved_model = replacement
+                            body["model"] = resolved_model
+                            retried_deprecated_model = True
+                            resp = client.post(endpoint, headers=headers, json=body)
                     if resp.status_code in {429, 500, 502, 503, 504} and attempt < 2:
                         time.sleep(0.8 * (attempt + 1))
                         continue
@@ -585,10 +614,18 @@ def translate_streaming_window(
 
     resp: Optional[httpx.Response] = None
     last_exc: Optional[Exception] = None
+    retried_deprecated_model = False
     with httpx.Client(timeout=45.0) as client:
         for attempt in range(3):
             try:
                 resp = client.post(endpoint, headers=headers, json=body)
+                if resp.status_code == 404 and not retried_deprecated_model:
+                    replacement = _extract_recommended_model_from_404(resp.text, resolved_model)
+                    if replacement:
+                        resolved_model = replacement
+                        body["model"] = resolved_model
+                        retried_deprecated_model = True
+                        resp = client.post(endpoint, headers=headers, json=body)
                 if resp.status_code in {429, 500, 502, 503, 504} and attempt < 2:
                     time.sleep(0.6 * (attempt + 1))
                     continue

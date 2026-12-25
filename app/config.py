@@ -43,9 +43,9 @@ DEFAULT_LLM_MODEL: str = os.environ.get("VIDUB_LLM_MODEL", "gpt-4o-mini")
 LLM_PRESETS: list[dict[str, str]] = [
     {
         "id": "gemini",
-        "name": "Gemini 2.5 Flash (Miễn phí Google AI Studio — Khuyên dùng)",
+        "name": "Gemini 3.5 Flash-Lite (Miễn phí Google AI Studio — Khuyên dùng)",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.5-flash-lite",
         "requires_key": "true",
     },
     {

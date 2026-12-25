@@ -1,7 +1,7 @@
 const PRESETS = {
   gemini: {
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    model: "gemini-2.5-flash",
+    model: "gemini-3.5-flash-lite",
   },
   groq: {
     baseUrl: "https://api.groq.com/openai/v1",
@@ -108,7 +108,8 @@ async function load() {
   els.whisperModel.value = s.whisperModel;
   els.translatorPreset.value = s.translatorPreset;
   els.llmApiKey.value = s.llmApiKey || "";
-  els.llmModel.value = s.llmModel || PRESETS.gemini.model;
+  els.llmModel.value =
+    !s.llmModel || s.llmModel === "gemini-2.5-flash" ? PRESETS.gemini.model : s.llmModel;
   els.llmBaseUrl.value = s.llmBaseUrl || PRESETS.gemini.baseUrl;
   const bgPct = Math.round((Number(s.bgVolume ?? 0.15)) * 100);
   els.bgVolume.value = String(bgPct);

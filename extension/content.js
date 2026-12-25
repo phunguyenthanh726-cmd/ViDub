@@ -7,7 +7,7 @@
     translatorPreset: "free",
     translator: "free",
     llmBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    llmModel: "gemini-2.5-flash",
+    llmModel: "gemini-3.5-flash-lite",
     llmApiKey: "",
     bgVolume: 0.15,
     maxSpeed: 1.35,
@@ -70,10 +70,21 @@
     });
   }
 
+  function normalizeLoadedSettings(stored) {
+    const merged = { ...DEFAULT_SETTINGS, ...(stored || {}) };
+    if (
+      merged.llmModel === "gemini-2.5-flash" &&
+      (!merged.llmBaseUrl || String(merged.llmBaseUrl).includes("generativelanguage.googleapis.com"))
+    ) {
+      merged.llmModel = "gemini-3.5-flash-lite";
+    }
+    return merged;
+  }
+
   async function loadSettings() {
     try {
       const stored = await chrome.storage.local.get(DEFAULT_SETTINGS);
-      state.settings = { ...DEFAULT_SETTINGS, ...stored };
+      state.settings = normalizeLoadedSettings(stored);
       if (state.settings.translator === "llm" && !state.settings.llmApiKey && !isLocalUrl(state.settings.llmBaseUrl)) {
         // Keep user selection; backend will check env key or report cleanly
       }
@@ -913,7 +924,7 @@
       .get(DEFAULT_SETTINGS)
       .then((stored) => {
         const prev = { ...state.settings };
-        const next = { ...DEFAULT_SETTINGS, ...stored };
+        const next = normalizeLoadedSettings(stored);
         state.settings = next;
 
         const changed = Object.keys(DEFAULT_SETTINGS).some((k) => prev[k] !== next[k]);

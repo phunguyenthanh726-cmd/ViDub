@@ -221,6 +221,8 @@ def export_audio_mp3(in_wav: Path, out_mp3: Path, bitrate: str = "192k") -> Path
             "libmp3lame",
             "-b:a",
             bitrate,
+            "-f",
+            "mp3",
             str(out_mp3),
         ]
     )

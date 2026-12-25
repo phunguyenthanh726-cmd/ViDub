@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import (
@@ -113,6 +113,13 @@ def create_app(
         if not index_html.exists():
             return HTMLResponse("<h1>ViDub Frontend not found</h1>", status_code=404)
         return HTMLResponse(index_html.read_text(encoding="utf-8"))
+
+    @app.get("/favicon.ico")
+    async def favicon() -> Response:
+        icon_path = PROJECT_ROOT / "extension" / "icons" / "icon48.png"
+        if icon_path.exists():
+            return FileResponse(icon_path, media_type="image/png")
+        return Response(status_code=204)
 
     @app.get("/api/config")
     async def get_config() -> dict:

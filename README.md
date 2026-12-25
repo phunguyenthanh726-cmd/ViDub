@@ -49,7 +49,7 @@ Không cần tải cả video hay chờ render lâu! Sau **~3–5 giây**, bạn
    `C:\Study Material\My Project\phunguyenthanh726-cmd\ViDub\extension`
 4. Mở bất kỳ video YouTube tiếng Anh nào và bấm nút **`🇻🇳 Thuyết minh`** ngay trên thanh điều khiển player.
 
-> **Mẹo để dịch mượt và vượt xa Vietsub YouTube:** bấm icon **ViDub Live** trên thanh extension → chọn preset **Gemini 2.5 Flash** (miễn phí từ Google AI Studio) hoặc **Groq Llama 3.3** (siêu tốc ~0.4s, miễn phí) rồi dán API key một lần duy nhất (key chỉ lưu trong trình duyệt và không bao giờ ghi ra đĩa).
+> **Mẹo để dịch mượt và vượt xa Vietsub YouTube:** bấm icon **ViDub Live** trên thanh extension → chọn preset **Gemini 3.5 Flash-Lite** (miễn phí từ Google AI Studio) hoặc **Groq Llama 3.3** (siêu tốc ~0.4s, miễn phí) rồi dán API key một lần duy nhất (key chỉ lưu trong trình duyệt và không bao giờ ghi ra đĩa).
 
 ## Cấu hình AI dịch nâng cao (Tùy chọn)
 Sao chép `.env.example` thành `.env` (hoặc nhập trực tiếp trong giao diện Web mục **Bộ dịch Anh → Việt -> AI nâng cao**):

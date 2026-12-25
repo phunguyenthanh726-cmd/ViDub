@@ -554,7 +554,7 @@ def trim_and_measure_tts_mp3(raw_mp3: Path, out_mp3: Path) -> float:
         decode_to_pcm_wav(raw_mp3, dec_wav, sample_rate=44100)
         trim_wav_silence(dec_wav, trim_wav)
         dur = probe_wav_duration(trim_wav)
-        tmp_mp3 = out_mp3.with_name(f".{out_mp3.name}.{tmp.name}.tmp")
+        tmp_mp3 = out_mp3.with_name(f".{out_mp3.stem}.{tmp.name}.tmp.mp3")
         try:
             export_audio_mp3(trim_wav, tmp_mp3, bitrate="128k")
             tmp_mp3.replace(out_mp3)

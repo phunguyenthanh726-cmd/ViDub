@@ -1993,3 +1993,94 @@ setTimeout(async () => {
     )
     proc_p = subprocess.run([node_exe, str(p_harness), str(popup_html), str(popup_js)], capture_output=True, text=True, timeout=15)
     assert proc_p.returncode == 0, f"popup.js behavioral test failed:\n{proc_p.stdout}\n{proc_p.stderr}"
+
+
+def test_trim_and_measure_tts_mp3_real_ffmpeg(tmp_path: Path) -> None:
+    from app.services.ffmpeg_utils import export_audio_mp3
+    from app.services.live_media import trim_and_measure_tts_mp3
+
+    tone_wav = make_tone_wav(
+        tmp_path / "tone_padded.wav",
+        duration=1.0,
+        freq=520.0,
+        leading_silence=0.4,
+        trailing_silence=0.4,
+    )
+    raw_mp3 = tmp_path / "raw.mp3"
+    export_audio_mp3(tone_wav, raw_mp3, bitrate="128k")
+
+    out_dir = tmp_path / "audio_out"
+    out_mp3 = out_dir / "c_00014417_test.mp3"
+    dur = trim_and_measure_tts_mp3(raw_mp3, out_mp3)
+
+    assert out_mp3.exists()
+    assert out_mp3.stat().st_size > 0
+    assert 0.85 <= dur <= 1.25
+    assert list(out_dir.glob("*.tmp*")) == []
+
+
+def test_translate_streaming_window_auto_recovers_from_deprecated_model_404(monkeypatch) -> None:
+    requested_models: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        model = body["model"]
+        requested_models.append(model)
+        if model == "gemini-2.5-flash":
+            return httpx.Response(
+                404,
+                json=[
+                    {
+                        "error": {
+                            "code": 404,
+                            "message": (
+                                "This model models/gemini-2.5-flash is no longer available to new users. "
+                                "Please update your code to use models/gemini-3.5-flash-lite for the latest "
+                                "features and improvements."
+                            ),
+                        }
+                    }
+                ],
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {"translations": [{"id": 0, "vi": "Xin chào thế giới!"}]},
+                                ensure_ascii=False,
+                            )
+                        }
+                    }
+                ]
+            },
+        )
+
+    orig_client = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda *a, **kw: orig_client(*a, **{**kw, "transport": httpx.MockTransport(handler)}),
+    )
+
+    segs = [Segment(index=0, start=0.0, end=2.0, text_en="Hello world!")]
+    out = translate_streaming_window(
+        segs,
+        mode="llm",
+        llm_api_key="test-key",
+        llm_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        llm_model="gemini-2.5-flash",
+    )
+
+    assert requested_models == ["gemini-2.5-flash", "gemini-3.5-flash-lite"]
+    assert out[0].text_vi == "Xin chào thế giới!"
+
+
+def test_favicon_endpoint_returns_200(tmp_path: Path) -> None:
+    app = create_app(jobs_root=tmp_path / "jobs")
+    client = TestClient(app)
+    resp = client.get("/favicon.ico")
+    assert resp.status_code == 200
+
