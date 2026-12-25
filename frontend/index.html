@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ViDub — Thuyết minh Video Anh–Việt (Whisper + Edge-TTS + Time-Sync)</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">▶</div>
+        <div>
+          <h1>ViDub</h1>
+          <p class="subtitle">Thuyết minh clip tiếng Anh sang tiếng Việt • Whisper Local + Edge-TTS + Auto Time-Sync</p>
+        </div>
+      </div>
+      <div class="topbar-badges">
+        <span class="pill pill-accent">100% Local Web App</span>
+        <span class="pill">Time-Sync Tự Động</span>
+      </div>
+    </header>
+
+    <main class="main-grid">
+      <!-- Left Column: Input & Settings -->
+      <section class="panel control-panel">
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="upload" role="tab" aria-selected="true">
+            📁 Kéo-thả Video
+          </button>
+          <button class="tab-btn" data-tab="url" role="tab" aria-selected="false">
+            🔗 Dán Link Video
+          </button>
+        </div>
+
+        <div id="tab-upload" class="tab-content active">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Chọn hoặc kéo thả video vào đây">
+            <input id="file-input" type="file" accept=".mp4,.mkv,.mov,.webm,.avi,.m4v,.flv,.wmv,.mp3,.wav,.m4a,.ogg" hidden />
+            <div class="dropzone-icon">🎬</div>
+            <p class="dropzone-title">Kéo thả video tiếng Anh vào đây</p>
+            <p class="dropzone-hint">hoặc <span>nhấn để chọn tệp</span> (MP4, MKV, MOV, WebM, AVI, MP3, WAV)</p>
+            <div id="selected-file-pill" class="selected-file hidden"></div>
+          </div>
+        </div>
+
+        <div id="tab-url" class="tab-content">
+          <label class="field-label" for="url-input">Đường dẫn video (YouTube, TikTok, Vimeo, link trực tiếp...)</label>
+          <input
+            id="url-input"
+            type="url"
+            class="text-input"
+            placeholder="https://www.youtube.com/watch?v=..."
+            autocomplete="off"
+          />
+          <p class="field-hint">Tự động tải video bằng <code>yt-dlp</code> tích hợp sẵn.</p>
+        </div>
+
+        <!-- Voice Selection -->
+        <div class="section-block">
+          <div class="section-header">
+            <h2>1. Giọng đọc tiếng Việt (Microsoft Edge-TTS)</h2>
+          </div>
+          <div id="voice-grid" class="voice-grid">
+            <!-- Populated dynamically from /api/config -->
+          </div>
+          <audio id="voice-preview-audio" class="hidden"></audio>
+        </div>
+
+        <!-- Time-Sync & Audio Mixing -->
+        <div class="section-block">
+          <div class="section-header">
+            <h2>2. Căn chỉnh thời gian & Âm thanh</h2>
+          </div>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Tự động khớp thời gian từng câu (Time-Sync)</strong>
+              <p class="field-hint">Tự động cắt khoảng lặng & điều chỉnh tốc độ giọng đọc không méo tiếng để khớp khẩu hình/câu gốc.</p>
+            </div>
+            <input id="opt-time-sync" type="checkbox" checked />
+          </label>
+
+          <div id="max-speed-wrap" class="slider-row">
+            <div class="slider-labels">
+              <span>Tốc độ nén tối đa khi câu dịch dài</span>
+              <strong id="max-speed-val">1.75x</strong>
+            </div>
+            <input id="opt-max-speed" type="range" min="1.15" max="2.25" step="0.05" value="1.75" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-labels">
+              <span>Âm lượng tiếng gốc (nhạc nền / hiệu ứng)</span>
+              <strong id="bg-vol-val">15%</strong>
+            </div>
+            <input id="opt-bg-vol" type="range" min="0" max="100" step="5" value="15" />
+          </div>
+
+          <label class="toggle-row compact">
+            <div>
+              <span>Tự động hạ tiếng gốc khi đang thuyết minh (Auto-Ducking)</span>
+            </div>
+            <input id="opt-ducking" type="checkbox" checked />
+          </label>
+
+          <label class="toggle-row compact">
+            <div>
+              <span>Gắn cứng phụ đề tiếng Việt vào video (Burn-in)</span>
+            </div>
+            <input id="opt-burn-subs" type="checkbox" />
+          </label>
+        </div>
+
+        <!-- ASR & Translation -->
+        <div class="section-block">
+          <div class="section-header">
+            <h2>3. Nhận diện & Dịch thuật</h2>
+          </div>
+
+          <div class="form-row">
+            <label class="field-label" for="opt-whisper-model">Mô hình Whisper Local (Nhận diện tiếng Anh)</label>
+            <select id="opt-whisper-model" class="select-input"></select>
+          </div>
+
+          <div class="form-row">
+            <label class="field-label" for="opt-translator">Bộ dịch Anh → Việt</label>
+            <select id="opt-translator" class="select-input">
+              <option value="free" selected>Miễn phí (Google / MyMemory tự dự phòng — Không cần API Key)</option>
+              <option value="llm">AI nâng cao (OpenAI / Gemini / Groq / Ollama — Tự nhiên hơn)</option>
+            </select>
+          </div>
+
+          <div id="llm-settings" class="llm-box hidden">
+            <div class="form-row">
+              <label class="field-label" for="opt-llm-base-url">API Base URL (chuẩn OpenAI)</label>
+              <input id="opt-llm-base-url" type="text" class="text-input" placeholder="https://api.openai.com/v1" />
+            </div>
+            <div class="form-row two-col">
+              <div>
+                <label class="field-label" for="opt-llm-model">Model</label>
+                <input id="opt-llm-model" type="text" class="text-input" placeholder="gpt-4o-mini" />
+              </div>
+              <div>
+                <label class="field-label" for="opt-llm-key">API Key (trống nếu dùng Ollama)</label>
+                <input id="opt-llm-key" type="password" class="text-input" placeholder="sk-..." autocomplete="off" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="form-error" class="alert alert-error hidden"></div>
+
+        <button id="start-btn" class="btn btn-primary btn-lg" type="button">
+          ✨ Bắt đầu thuyết minh tiếng Việt
+        </button>
+      </section>
+
+      <!-- Right Column: Progress, Preview Player & Editable Transcript -->
+      <section class="workspace-col">
+        <!-- Empty / Welcome State -->
+        <div id="empty-state" class="panel empty-panel">
+          <div class="empty-illustration">🎙️</div>
+          <h2>Sẵn sàng thuyết minh video của bạn</h2>
+          <p>
+            Chọn hoặc kéo thả một clip tiếng Anh (hoặc dán link YouTube/TikTok), chọn giọng đọc
+            <strong>Hoài Mỹ</strong> hoặc <strong>Nam Minh</strong>, rồi bấm bắt đầu.
+          </p>
+          <ul class="feature-list">
+            <li><strong>Whisper Local:</strong> Nhận diện lời thoại tiếng Anh chính xác ngay trên máy.</li>
+            <li><strong>Dịch Anh → Việt:</strong> Miễn phí ngay lập tức hoặc dùng LLM tự chọn.</li>
+            <li><strong>Auto Time-Sync:</strong> Tự cắt khoảng lặng & cân tốc độ từng câu để khớp video.</li>
+            <li><strong>Chỉnh sửa & Tạo lại nhanh:</strong> Sửa bản dịch tiếng Việt trực tiếp và re-dub không cần chạy lại Whisper.</li>
+          </ul>
+        </div>
+
+        <!-- Active Job Panel -->
+        <div id="job-panel" class="panel hidden">
+          <div class="job-header">
+            <div>
+              <span id="job-status-badge" class="status-badge">Đang xử lý</span>
+              <h2 id="job-title" class="job-title">Đang chuẩn bị...</h2>
+              <p id="job-meta" class="field-hint"></p>
+            </div>
+            <button id="new-job-btn" class="btn btn-ghost btn-sm" type="button">+ Video mới</button>
+          </div>
+
+          <!-- Progress Block -->
+          <div id="progress-block" class="progress-block">
+            <div class="progress-top">
+              <span id="stage-message">Đang khởi tạo...</span>
+              <strong id="progress-percent">0%</strong>
+            </div>
+            <div class="progress-bar-track">
+              <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
+            </div>
+            <div class="steps-row" id="pipeline-steps">
+              <span class="step-chip" data-step="extract">1. Tách âm</span>
+              <span class="step-chip" data-step="transcribe">2. Whisper ASR</span>
+              <span class="step-chip" data-step="translate">3. Dịch EN→VI</span>
+              <span class="step-chip" data-step="tts">4. Edge-TTS</span>
+              <span class="step-chip" data-step="sync">5. Time-Sync</span>
+              <span class="step-chip" data-step="mux">6. Xuất Video</span>
+            </div>
+          </div>
+
+          <div id="job-error-box" class="alert alert-error hidden"></div>
+
+          <!-- Result Player & Downloads -->
+          <div id="result-block" class="hidden">
+            <div class="player-toolbar">
+              <div class="ab-switch" role="group" aria-label="Chuyển đổi bản gốc và bản thuyết minh">
+                <button id="play-dubbed-btn" class="ab-btn active" type="button">🔊 Bản Thuyết minh (VI)</button>
+                <button id="play-original-btn" class="ab-btn" type="button">🎬 Bản Gốc (EN)</button>
+              </div>
+              <span id="sync-summary-badge" class="pill"></span>
+            </div>
+
+            <div class="player-wrap">
+              <video id="result-video" class="media-player" controls playsinline></video>
+              <audio id="result-audio" class="audio-player hidden" controls></audio>
+            </div>
+
+            <div class="download-bar">
+              <a id="dl-media" class="btn btn-primary" download>⬇ Tải Video thuyết minh</a>
+              <a id="dl-audio" class="btn btn-secondary" download>🎵 Tải Giọng đọc (MP3)</a>
+              <a id="dl-srt-vi" class="btn btn-secondary" download>📄 Phụ đề VI (.srt)</a>
+              <a id="dl-srt-en" class="btn btn-ghost" download>📄 Phụ đề EN (.srt)</a>
+            </div>
+          </div>
+
+          <!-- Synced Transcript & Re-Dub Editor -->
+          <div id="transcript-block" class="transcript-block hidden">
+            <div class="transcript-header">
+              <div>
+                <h3>Bảng lời thoại & Time-Sync từng câu</h3>
+                <p class="field-hint">Nhấn vào mốc thời gian để tua tới đúng câu. Bạn có thể sửa bản dịch tiếng Việt rồi bấm <strong>Tạo lại giọng đọc</strong>.</p>
+              </div>
+              <button id="redub-btn" class="btn btn-accent" type="button">
+                🔄 Áp dụng & Tạo lại giọng đọc
+              </button>
+            </div>
+            <div id="segments-list" class="segments-list"></div>
+          </div>
+        </div>
+
+        <!-- History Panel -->
+        <div class="panel history-panel">
+          <div class="section-header">
+            <h3>Lịch sử thuyết minh gần đây</h3>
+            <button id="refresh-history-btn" class="btn btn-ghost btn-xs" type="button">Làm mới</button>
+          </div>
+          <div id="history-list" class="history-list">
+            <p class="field-hint">Chưa có video nào được xử lý.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

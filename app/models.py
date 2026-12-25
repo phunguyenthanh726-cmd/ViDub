@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from typing import Literal, Optional
+from pydantic import BaseModel, Field, field_validator
+
+from app.config import VOICE_IDS
+
+
+JobStatus = Literal[
+    "queued",
+    "downloading",
+    "extracting",
+    "transcribing",
+    "translating",
+    "synthesizing",
+    "syncing",
+    "muxing",
+    "completed",
+    "failed",
+]
+
+
+class DubOptions(BaseModel):
+    voice: str = Field(default="vi-VN-HoaiMyNeural")
+    whisper_model: Literal["tiny", "base", "small", "medium"] = "base"
+    translator: Literal["free", "llm"] = "free"
+    llm_api_key: Optional[str] = Field(default=None, exclude=True)
+    llm_base_url: Optional[str] = None
+    llm_model: Optional[str] = None
+    original_audio_volume: float = Field(default=0.15, ge=0.0, le=1.0)
+    duck_original_audio: bool = True
+    time_sync: bool = True
+    max_speed: float = Field(default=1.75, ge=1.0, le=2.5)
+    burn_subtitles: bool = False
+    source_language: str = "en"
+
+    @field_validator("voice")
+    @classmethod
+    def validate_voice(cls, value: str) -> str:
+        if value not in VOICE_IDS:
+            raise ValueError(f"Unsupported voice '{value}'. Allowed: {sorted(VOICE_IDS)}")
+        return value
+
+    def safe_copy(self) -> "DubOptions":
+        """Return a copy without any secret API key."""
+        return self.model_copy(update={"llm_api_key": None})
+
+
+class Segment(BaseModel):
+    index: int
+    start: float
+    end: float
+    text_en: str
+    text_vi: str = ""
+    synced_start: Optional[float] = None
+    synced_end: Optional[float] = None
+    speed_ratio: float = 1.0
+    tts_raw_duration: Optional[float] = None
+    overflow_ms: int = 0
+
+
+class JobState(BaseModel):
+    job_id: str
+    status: JobStatus = "queued"
+    progress: int = Field(default=0, ge=0, le=100)
+    stage_message: str = "Đang chờ xử lý..."
+    source_type: Literal["upload", "url"]
+    source_name: str
+    duration: float = 0.0
+    has_video: bool = True
+    has_original_audio: bool = True
+    options: DubOptions = Field(default_factory=DubOptions)
+    segments: list[Segment] = Field(default_factory=list)
+    error: Optional[str] = None
+    created_at: str
+    updated_at: str
+    outputs: dict[str, str] = Field(default_factory=dict)
+
+
+class UrlJobRequest(BaseModel):
+    url: str = Field(..., min_length=8, max_length=2048)
+    options: DubOptions = Field(default_factory=DubOptions)
+
+
+class SegmentEditItem(BaseModel):
+    index: int
+    text_vi: str
+    start: Optional[float] = None
+    end: Optional[float] = None
+
+
+class RedubRequest(BaseModel):
+    segments: list[SegmentEditItem]
+    voice: Optional[str] = None
+    original_audio_volume: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    duck_original_audio: Optional[bool] = None
+    time_sync: Optional[bool] = None
+    max_speed: Optional[float] = Field(default=None, ge=1.0, le=2.5)
+    burn_subtitles: Optional[bool] = None
+
+
+class VoicePreviewRequest(BaseModel):
+    voice: str = "vi-VN-HoaiMyNeural"
+    text: Optional[str] = None
+    rate: str = "+0%"
+
+    @field_validator("voice")
+    @classmethod
+    def validate_voice(cls, value: str) -> str:
+        if value not in VOICE_IDS:
+            raise ValueError(f"Unsupported voice '{value}'. Allowed: {sorted(VOICE_IDS)}")
+        return value

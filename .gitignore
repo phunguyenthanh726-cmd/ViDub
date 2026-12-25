@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# .NET build outputs
+bin/
+obj/
+
+# Workspace
+workspace/
+
+# Environment
+.env
+!.env.example
+
+# Logs
+*.log
