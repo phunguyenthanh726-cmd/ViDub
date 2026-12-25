@@ -110,3 +110,69 @@ class VoicePreviewRequest(BaseModel):
         if value not in VOICE_IDS:
             raise ValueError(f"Unsupported voice '{value}'. Allowed: {sorted(VOICE_IDS)}")
         return value
+
+
+# ---- ViDub Live (Direction A: Browser Streaming Dubbing) ----
+
+LiveSourceMode = Literal["manual_subs_first", "whisper_only", "auto"]
+LiveSourceKind = Literal["resolving", "manual_sub", "whisper_chunk"]
+LiveSessionStatus = Literal["initializing", "buffering", "streaming", "ready", "error", "closed"]
+
+
+class LiveSessionCreateRequest(BaseModel):
+    url: str = Field(..., min_length=8, max_length=2048)
+    start_time: float = Field(default=0.0, ge=0.0)
+    voice: str = "vi-VN-HoaiMyNeural"
+    source_mode: LiveSourceMode = "manual_subs_first"
+    whisper_model: Literal["tiny", "base", "small", "medium"] = "base"
+    translator: Literal["free", "llm"] = "free"
+    llm_api_key: Optional[str] = Field(default=None, exclude=True)
+    llm_base_url: Optional[str] = None
+    llm_model: Optional[str] = None
+    max_speed: float = Field(default=1.35, ge=1.0, le=2.0)
+    source_language: str = "en"
+    title_hint: Optional[str] = None
+    channel_hint: Optional[str] = None
+
+    @field_validator("voice")
+    @classmethod
+    def validate_voice(cls, value: str) -> str:
+        if value not in VOICE_IDS:
+            raise ValueError(f"Unsupported voice '{value}'. Allowed: {sorted(VOICE_IDS)}")
+        return value
+
+
+class LiveSeekRequest(BaseModel):
+    position: float = Field(..., ge=0.0)
+    playback_rate: float = Field(default=1.0, ge=0.5, le=2.5)
+    force_rebuffer: bool = False
+    include_cues: bool = True
+
+
+class LiveCue(BaseModel):
+    cue_id: str
+    seq: int
+    start: float
+    end: float
+    text_en: str
+    text_vi: str
+    audio_ready: bool = False
+    audio_duration: float = 0.0
+    suggested_rate: float = 1.0
+    source_kind: Literal["manual_sub", "whisper_chunk"] = "whisper_chunk"
+
+
+class LiveSessionInfo(BaseModel):
+    session_id: str
+    url: str
+    title: str
+    duration: float = 0.0
+    source_kind: LiveSourceKind = "resolving"
+    status: LiveSessionStatus = "initializing"
+    message: str = ""
+    buffered_until: float = 0.0
+    cues_ready: int = 0
+    generation: int = 0
+    error: Optional[str] = None
+    translator_mode: str = "free"
+    voice: str = "vi-VN-HoaiMyNeural"

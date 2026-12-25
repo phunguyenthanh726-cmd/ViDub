@@ -35,6 +35,22 @@ Tùy chọn CLI:
 .\.venv\Scripts\python.exe -m app --host 127.0.0.1 --port 8080 --no-browser
 ```
 
+## Xem & Thuyết minh Trực tiếp trên YouTube (ViDub Live Extension)
+
+Không cần tải cả video hay chờ render lâu! Sau **~3–5 giây**, bạn có thể xem thẳng YouTube với giọng đọc tiếng Việt chạy song song:
+- **Bỏ qua hoàn toàn Auto-Sub lỗi của YouTube**: chỉ dùng sub gốc do chính tác giả tải lên (`subtitles`); nếu không có sẽ tự stream **Audio-Only chunk** vào **Whisper local** kèm `initial_prompt` (tiêu đề/kênh/mô tả) và ghép nối gối đầu `2s`.
+- **Micro-Bootstrap & Look-Ahead Buffer**: khởi động với đoạn đầu `14s`, phát ngay câu đầu tiên khi xong, tự động cuộn trước `75s` và hủy tức thì khi bạn tua (`seek`).
+- **Auto-Ducking & Elastic Tempo-Lock thời gian thực**: tự hạ âm lượng gốc xuống `15%` khi có tiếng Việt, tự bám theo `Pause / Play / 1.25x / 1.5x / 2x`, có phụ đề nổi tiếng Việt khớp giọng đọc và nút **💾 Lưu MP4**.
+
+### Cài đặt Extension trong 3 bước (Chrome / Edge)
+1. Mở trình duyệt và vào `chrome://extensions` (hoặc `edge://extensions`).
+2. Bật **Chế độ nhà phát triển (Developer mode)**.
+3. Bấm **Tải tiện ích đã giải nén (Load unpacked)** → chọn thư mục:
+   `C:\Study Material\My Project\phunguyenthanh726-cmd\ViDub\extension`
+4. Mở bất kỳ video YouTube tiếng Anh nào và bấm nút **`🇻🇳 Thuyết minh`** ngay trên thanh điều khiển player.
+
+> **Mẹo để dịch mượt và vượt xa Vietsub YouTube:** bấm icon **ViDub Live** trên thanh extension → chọn preset **Gemini 2.5 Flash** (miễn phí từ Google AI Studio) hoặc **Groq Llama 3.3** (siêu tốc ~0.4s, miễn phí) rồi dán API key một lần duy nhất (key chỉ lưu trong trình duyệt và không bao giờ ghi ra đĩa).
+
 ## Cấu hình AI dịch nâng cao (Tùy chọn)
 Sao chép `.env.example` thành `.env` (hoặc nhập trực tiếp trong giao diện Web mục **Bộ dịch Anh → Việt -> AI nâng cao**):
 - Hỗ trợ mọi endpoint tương thích OpenAI Chat Completions (OpenAI, Gemini OpenAI-compatible, Groq, OpenRouter, hoặc Ollama local tại `http://localhost:11434/v1`).

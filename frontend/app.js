@@ -38,6 +38,12 @@
     optLlmBaseUrl: document.getElementById("opt-llm-base-url"),
     optLlmModel: document.getElementById("opt-llm-model"),
     optLlmKey: document.getElementById("opt-llm-key"),
+    llmPresetChips: document.getElementById("llm-preset-chips"),
+    openExtModalBtn: document.getElementById("open-ext-modal-btn"),
+    closeExtModalBtn: document.getElementById("close-ext-modal-btn"),
+    extModal: document.getElementById("ext-modal"),
+    extPathCode: document.getElementById("ext-path-code"),
+    copyExtPathBtn: document.getElementById("copy-ext-path-btn"),
     formError: document.getElementById("form-error"),
     startBtn: document.getElementById("start-btn"),
     emptyState: document.getElementById("empty-state"),
@@ -149,8 +155,31 @@
 
     els.optLlmBaseUrl.value = state.config.default_llm_base_url || "https://api.openai.com/v1";
     els.optLlmModel.value = state.config.default_llm_model || "gpt-4o-mini";
+    if (els.extPathCode && state.config.extension_dir) {
+      els.extPathCode.textContent = state.config.extension_dir;
+    }
 
+    renderLlmPresets();
     renderVoiceCards();
+  }
+
+  function renderLlmPresets() {
+    if (!els.llmPresetChips || !state.config || !Array.isArray(state.config.llm_presets)) return;
+    els.llmPresetChips.innerHTML = "";
+    for (const preset of state.config.llm_presets) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preset-chip";
+      btn.textContent = preset.id === "gemini" ? "Gemini Flash" : preset.id === "groq" ? "Groq (Siêu tốc)" : preset.id === "openai" ? "OpenAI" : "Ollama Local";
+      btn.title = preset.name;
+      btn.addEventListener("click", () => {
+        els.optLlmBaseUrl.value = preset.base_url;
+        els.optLlmModel.value = preset.model;
+        els.llmPresetChips.querySelectorAll(".preset-chip").forEach((c) => c.classList.remove("active"));
+        btn.classList.add("active");
+      });
+      els.llmPresetChips.appendChild(btn);
+    }
   }
 
   function renderVoiceCards() {
@@ -433,6 +462,7 @@
     stopMediaPlayers();
     state.currentJobId = jobId;
     state.currentJob = initialData || null;
+    state.pendingSyncControls = Boolean(syncControls && !initialData);
     state.playerMode = "dubbed";
     els.emptyState.classList.add("hidden");
     els.jobPanel.classList.remove("hidden");
@@ -447,12 +477,24 @@
     if (state.currentJobId !== jobId) return;
     try {
       const resp = await fetch(`/api/jobs/${jobId}`);
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        if (!state.currentJob) {
+          state.currentJobId = null;
+          els.jobPanel.classList.add("hidden");
+          els.emptyState.classList.remove("hidden");
+          showFormError("Không tìm thấy tiến trình thuyết minh được yêu cầu.");
+        }
+        return;
+      }
       const job = await resp.json();
       const prevStatus = state.currentJob ? state.currentJob.status : null;
       const prevUpdated = state.currentJob ? state.currentJob.updated_at : null;
       const needsFullRender = prevStatus !== job.status || prevUpdated !== job.updated_at;
       state.currentJob = job;
+      if (state.pendingSyncControls) {
+        state.pendingSyncControls = false;
+        syncControlsFromJob(job);
+      }
       renderJob(job, needsFullRender);
 
       if (job.status !== "completed" && job.status !== "failed") {
@@ -725,11 +767,45 @@
 
   els.refreshHistoryBtn.addEventListener("click", loadHistory);
 
+  // ---- Extension Modal ----
+  if (els.openExtModalBtn && els.extModal) {
+    els.openExtModalBtn.addEventListener("click", () => els.extModal.classList.remove("hidden"));
+  }
+  if (els.closeExtModalBtn && els.extModal) {
+    els.closeExtModalBtn.addEventListener("click", () => els.extModal.classList.add("hidden"));
+  }
+  if (els.extModal) {
+    els.extModal.addEventListener("click", (ev) => {
+      if (ev.target === els.extModal) els.extModal.classList.add("hidden");
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !els.extModal.classList.contains("hidden")) {
+        els.extModal.classList.add("hidden");
+      }
+    });
+  }
+  if (els.copyExtPathBtn && els.extPathCode) {
+    els.copyExtPathBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(els.extPathCode.textContent.trim());
+        els.copyExtPathBtn.textContent = "✓ Đã chép";
+        setTimeout(() => { els.copyExtPathBtn.textContent = "Sao chép"; }, 1600);
+      } catch {
+        els.copyExtPathBtn.textContent = "Hãy copy tay";
+      }
+    });
+  }
+
   // ---- Boot ----
   (async () => {
     try {
       await loadConfig();
       await loadHistory();
+      const params = new URLSearchParams(window.location.search);
+      const deepLinkJobId = params.get("job");
+      if (deepLinkJobId) {
+        openJob(deepLinkJobId, null, true);
+      }
     } catch (err) {
       showFormError("Không thể kết nối tới máy chủ ViDub local: " + err.message);
     }

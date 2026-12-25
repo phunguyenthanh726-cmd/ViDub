@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>ViDub Live</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup">
+    <header class="header">
+      <div class="brand">
+        <div class="logo">▶</div>
+        <div>
+          <h1>ViDub Live</h1>
+          <p>Thuyết minh YouTube trực tiếp</p>
+        </div>
+      </div>
+      <span id="status-dot" class="status-pill offline">Kiểm tra...</span>
+    </header>
+
+    <div id="server-warning" class="warn-box hidden">
+      Chưa bật ViDub Local! Hãy mở <strong>run.bat</strong> trong thư mục ViDub rồi thử lại.
+    </div>
+
+    <div class="section">
+      <label class="label" for="voice">Giọng đọc tiếng Việt</label>
+      <select id="voice" class="input">
+        <option value="vi-VN-HoaiMyNeural">Hoài Mỹ (Nữ — Tự nhiên, truyền cảm)</option>
+        <option value="vi-VN-NamMinhNeural">Nam Minh (Nam — Trầm ấm, rõ ràng)</option>
+      </select>
+    </div>
+
+    <div class="section">
+      <label class="label" for="sourceMode">Nguồn lời thoại (Chống Auto-Sub lỗi)</label>
+      <select id="sourceMode" class="input">
+        <option value="manual_subs_first">Thông minh: Sub gốc tác giả hoặc Whisper Audio</option>
+        <option value="whisper_only">Luôn dùng Whisper Audio (100% tự nhận diện)</option>
+      </select>
+      <p class="hint">Luôn bỏ qua Auto-Caption lỗi của YouTube.</p>
+    </div>
+
+    <div class="section">
+      <label class="label" for="whisperModel">Mô hình Whisper Local</label>
+      <select id="whisperModel" class="input">
+        <option value="base">Base (Cân bằng nhanh/chuẩn — Khuyên dùng CPU)</option>
+        <option value="small">Small (Chính xác hơn, chậm hơn chút)</option>
+        <option value="medium">Medium (Độ chính xác cao nhất — Khuyên dùng GPU)</option>
+        <option value="tiny">Tiny (Siêu nhanh)</option>
+      </select>
+    </div>
+
+    <div class="section">
+      <label class="label" for="translatorPreset">Bộ dịch Anh → Việt</label>
+      <select id="translatorPreset" class="input">
+        <option value="gemini">Gemini 2.5 Flash (Khuyên dùng — Miễn phí & Chuẩn)</option>
+        <option value="groq">Groq Llama 3.3 (Siêu tốc ~0.4s — Miễn phí)</option>
+        <option value="openai">OpenAI GPT-4o Mini</option>
+        <option value="ollama">Ollama Local (100% Offline)</option>
+        <option value="free">Miễn phí không cần API Key (Google + gom câu)</option>
+      </select>
+    </div>
+
+    <div id="llm-box" class="llm-box">
+      <div class="field">
+        <label class="label" for="llmApiKey">API Key (trống nếu dùng Ollama / đã cài .env)</label>
+        <input id="llmApiKey" type="password" class="input" placeholder="AIza... / gsk_... / sk-..." />
+      </div>
+      <div class="row-2">
+        <div>
+          <label class="label" for="llmModel">Model</label>
+          <input id="llmModel" type="text" class="input" />
+        </div>
+        <div>
+          <label class="label" for="llmBaseUrl">Base URL</label>
+          <input id="llmBaseUrl" type="text" class="input" />
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="slider-head">
+        <span class="label">Âm lượng tiếng gốc khi thuyết minh</span>
+        <strong id="bgVolVal">15%</strong>
+      </div>
+      <input id="bgVolume" type="range" min="0" max="50" step="5" value="15" />
+    </div>
+
+    <div class="section">
+      <div class="slider-head">
+        <span class="label">Tốc độ co giãn tối đa (Elastic Sync)</span>
+        <strong id="maxSpeedVal">1.35x</strong>
+      </div>
+      <input id="maxSpeed" type="range" min="1.10" max="1.75" step="0.05" value="1.35" />
+    </div>
+
+    <label class="toggle">
+      <span>Hiện phụ đề tiếng Việt khớp giọng đọc</span>
+      <input id="showSubtitles" type="checkbox" checked />
+    </label>
+
+    <details class="advanced-box">
+      <summary>Cài đặt nâng cao (Server URL)</summary>
+      <div class="advanced-body">
+        <label class="label" for="serverUrl">Địa chỉ ViDub Local</label>
+        <input id="serverUrl" type="url" class="input" placeholder="http://127.0.0.1:8000" />
+      </div>
+    </details>
+
+    <div class="footer">
+      <span id="saved-msg" class="saved-msg"></span>
+      <button id="saveBtn" class="btn-primary" type="button">💾 Lưu cài đặt</button>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

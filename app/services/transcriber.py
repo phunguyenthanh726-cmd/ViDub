@@ -95,13 +95,19 @@ def transcribe_audio(
     model_size: str = "base",
     language: str = "en",
     total_duration: float = 0.0,
+    initial_prompt: Optional[str] = None,
     progress_cb: Optional[Callable[[int, str], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> list[Segment]:
     """Transcribe English speech to timestamped segments using local faster-whisper."""
+    if cancel_check and cancel_check():
+        return []
     if progress_cb:
         progress_cb(5, f"Đang tải mô hình Whisper ({model_size})...")
 
     model = get_whisper_model(model_size)
+    if cancel_check and cancel_check():
+        return []
     audio_array = _load_wav_as_float32(wav_path)
     if audio_array.size == 0:
         return []
@@ -110,12 +116,16 @@ def transcribe_audio(
         progress_cb(12, "Đang nhận diện giọng nói tiếng Anh...")
 
     def _collect(use_vad: bool) -> list[Segment]:
+        if cancel_check and cancel_check():
+            return []
         kwargs = {
             "language": language or "en",
             "beam_size": 5,
             "vad_filter": use_vad,
             "condition_on_previous_text": True,
         }
+        if initial_prompt and initial_prompt.strip():
+            kwargs["initial_prompt"] = initial_prompt.strip()
         if use_vad:
             kwargs["vad_parameters"] = {"min_silence_duration_ms": 400}
 
@@ -124,8 +134,20 @@ def transcribe_audio(
         items: list[Segment] = []
 
         for seg in raw_segments:
+            if cancel_check and cancel_check():
+                return []
             text = " ".join((seg.text or "").split()).strip()
             if not text:
+                continue
+            # Guard against Whisper music/silence hallucinations
+            no_speech_prob = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
+            avg_logprob = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
+            compression_ratio = float(getattr(seg, "compression_ratio", 0.0) or 0.0)
+            if compression_ratio >= 2.8:
+                continue
+            if not use_vad and no_speech_prob >= 0.72 and avg_logprob <= -1.0:
+                continue
+            if use_vad and no_speech_prob >= 0.85 and avg_logprob <= -1.1:
                 continue
             start = max(0.0, float(seg.start))
             end = max(start + 0.08, float(seg.end))
@@ -143,12 +165,16 @@ def transcribe_audio(
         return items
 
     collected = _collect(use_vad=True)
+    if cancel_check and cancel_check():
+        return []
     # If VAD filtered out quiet speech or speech over loud music, retry once without VAD on non-silent audio.
     if not collected and float(np.max(np.abs(audio_array))) > 0.005:
         if progress_cb:
             progress_cb(50, "Thử nhận diện lại không dùng bộ lọc VAD cho đoạn âm thanh nhỏ...")
         collected = _collect(use_vad=False)
 
+    if cancel_check and cancel_check():
+        return []
     merged = merge_short_segments(collected)
     if progress_cb:
         progress_cb(100, f"Đã nhận diện xong {len(merged)} câu thoại.")

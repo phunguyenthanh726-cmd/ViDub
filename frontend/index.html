@@ -17,6 +17,9 @@
         </div>
       </div>
       <div class="topbar-badges">
+        <button id="open-ext-modal-btn" class="pill pill-live" type="button">
+          ⚡ Live trên YouTube (Extension)
+        </button>
         <span class="pill pill-accent">100% Local Web App</span>
         <span class="pill">Time-Sync Tự Động</span>
       </div>
@@ -132,6 +135,9 @@
           </div>
 
           <div id="llm-settings" class="llm-box hidden">
+            <div class="preset-row" id="llm-preset-chips">
+              <!-- Populated dynamically from /api/config -->
+            </div>
             <div class="form-row">
               <label class="field-label" for="opt-llm-base-url">API Base URL (chuẩn OpenAI)</label>
               <input id="opt-llm-base-url" type="text" class="text-input" placeholder="https://api.openai.com/v1" />
@@ -256,6 +262,31 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- ViDub Live Extension Setup Modal -->
+  <div id="ext-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ext-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="ext-modal-title">⚡ Cài đặt ViDub Live Extension (YouTube)</h2>
+        <button id="close-ext-modal-btn" class="btn btn-ghost btn-xs" type="button">✕</button>
+      </div>
+      <p class="modal-desc">
+        Xem video tiếng Anh trên YouTube có giọng thuyết minh tiếng Việt sau <strong>~3–5 giây</strong> — bỏ qua hoàn toàn Auto-Sub lỗi của YouTube, tự hạ nhạc nền và khóa nhịp theo tốc độ phát.
+      </p>
+      <ol class="modal-steps">
+        <li>Mở Chrome hoặc Edge và truy cập <code>chrome://extensions</code> (hoặc <code>edge://extensions</code>).</li>
+        <li>Bật công tắc <strong>Chế độ nhà phát triển (Developer mode)</strong> ở góc phải.</li>
+        <li>Bấm <strong>Tải tiện ích đã giải nén (Load unpacked)</strong> rồi chọn thư mục sau:</li>
+      </ol>
+      <div class="path-copy-box">
+        <code id="ext-path-code">C:\Study Material\My Project\phunguyenthanh726-cmd\ViDub\extension</code>
+        <button id="copy-ext-path-btn" class="btn btn-secondary btn-xs" type="button">Sao chép</button>
+      </div>
+      <p class="field-hint">
+        Mẹo chất lượng cao: mở popup Extension và chọn preset <strong>Gemini 2.5 Flash</strong> hoặc <strong>Groq Llama 3.3</strong> (miễn phí, dịch mượt theo ngữ cảnh và giữ đúng nhịp nói).
+      </p>
+    </div>
   </div>
 
   <script src="/static/app.js"></script>

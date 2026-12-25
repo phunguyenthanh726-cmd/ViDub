@@ -10,6 +10,7 @@ FRONTEND_DIR = PROJECT_ROOT / "frontend"
 WORKSPACE_DIR = PROJECT_ROOT / "workspace"
 JOBS_DIR = WORKSPACE_DIR / "jobs"
 PREVIEW_CACHE_DIR = WORKSPACE_DIR / "voice_previews"
+LIVE_CACHE_DIR = WORKSPACE_DIR / "live_cache"
 
 
 def _load_dotenv(env_path: Path) -> None:
@@ -38,6 +39,37 @@ WHISPER_COMPUTE_TYPE: str = os.environ.get("VIDUB_WHISPER_COMPUTE_TYPE", "int8")
 DEFAULT_LLM_API_KEY: str = os.environ.get("VIDUB_LLM_API_KEY", "")
 DEFAULT_LLM_BASE_URL: str = os.environ.get("VIDUB_LLM_BASE_URL", "https://api.openai.com/v1")
 DEFAULT_LLM_MODEL: str = os.environ.get("VIDUB_LLM_MODEL", "gpt-4o-mini")
+
+LLM_PRESETS: list[dict[str, str]] = [
+    {
+        "id": "gemini",
+        "name": "Gemini 2.5 Flash (Miễn phí Google AI Studio — Khuyên dùng)",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-2.5-flash",
+        "requires_key": "true",
+    },
+    {
+        "id": "groq",
+        "name": "Groq Llama 3.3 70B (Siêu tốc ~0.4s — Miễn phí)",
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "llama-3.3-70b-versatile",
+        "requires_key": "true",
+    },
+    {
+        "id": "openai",
+        "name": "OpenAI GPT-4o Mini",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
+        "requires_key": "true",
+    },
+    {
+        "id": "ollama",
+        "name": "Ollama Local (100% Offline, không cần Key)",
+        "base_url": "http://localhost:11434/v1",
+        "model": "qwen2.5:7b",
+        "requires_key": "false",
+    },
+]
 
 MAX_UPLOAD_BYTES: int = 1500 * 1024 * 1024  # 1.5 GB
 
@@ -88,3 +120,4 @@ WHISPER_MODELS: list[dict[str, str]] = [
 def ensure_workspace_dirs() -> None:
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     PREVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    LIVE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
