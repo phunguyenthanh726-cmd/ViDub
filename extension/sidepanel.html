@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ViDub Live — Bảng điều khiển</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="sp-shell">
+    <header class="sp-header">
+      <div class="sp-header-top">
+        <div class="sp-logo" aria-hidden="true">▶</div>
+        <div class="sp-title-wrap">
+          <h1 id="sp-video-title" class="sp-video-title">Chưa kết nối video YouTube</h1>
+          <div class="sp-badges">
+            <span id="sp-status-badge" class="sp-badge idle">Chờ thuyết minh</span>
+            <span id="sp-source-badge" class="sp-badge subtle hidden"></span>
+            <span id="sp-cue-count" class="sp-badge subtle">0 câu</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="sp-progress-wrap" class="sp-progress-wrap hidden">
+        <div class="sp-progress-head">
+          <span id="sp-progress-label" class="sp-progress-label">Đang chuẩn bị...</span>
+          <div class="sp-progress-meta">
+            <span id="sp-progress-speed" class="sp-speed-chip hidden"></span>
+            <button id="sp-full-process-btn" class="sp-full-btn hidden" type="button">⚡ Hết 100%</button>
+          </div>
+        </div>
+        <div class="sp-progress-track">
+          <div id="sp-progress-fill" class="sp-progress-fill"></div>
+        </div>
+      </div>
+
+      <nav class="sp-tabs" role="tablist" aria-label="Bảng ViDub Live">
+        <button id="tab-btn-transcript" class="sp-tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-transcript">
+          Lời thoại
+        </button>
+        <button id="tab-btn-summary" class="sp-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-summary">
+          Tóm tắt
+        </button>
+        <button id="tab-btn-glossary" class="sp-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-glossary">
+          Từ điển <span id="sp-glossary-count" class="sp-tab-count">0</span>
+        </button>
+      </nav>
+    </header>
+
+    <main class="sp-main">
+      <!-- Tab 1: Transcript -->
+      <section id="panel-transcript" class="sp-panel active" role="tabpanel" aria-labelledby="tab-btn-transcript">
+        <div class="sp-toolbar">
+          <div class="sp-search-wrap">
+            <input
+              id="transcript-search"
+              class="sp-input sp-search-input"
+              type="search"
+              placeholder="Tìm kiếm lời thoại (EN / VI)..."
+              autocomplete="off"
+            />
+            <button id="transcript-search-clear" class="sp-clear-btn hidden" type="button" aria-label="Xóa tìm kiếm">✕</button>
+          </div>
+          <div class="sp-toolbar-row">
+            <div class="sp-segmented" role="group" aria-label="Chế độ hiển thị lời thoại">
+              <button id="mode-vi-btn" class="sp-seg-btn active" type="button">Chỉ Việt</button>
+              <button id="mode-bilingual-btn" class="sp-seg-btn" type="button">Song ngữ EN–VI</button>
+            </div>
+            <button id="autoscroll-resume-btn" class="sp-resume-btn hidden" type="button">
+              ↓ Theo dõi câu đang nói
+            </button>
+          </div>
+        </div>
+
+        <div id="transcript-list" class="sp-scroll-area" role="list">
+          <div id="transcript-empty" class="sp-empty">
+            <div class="sp-empty-icon" aria-hidden="true">🎧</div>
+            <p class="sp-empty-title">Chưa có lời thoại trực tiếp</p>
+            <p class="sp-empty-sub">
+              Mở video YouTube tiếng Anh và bấm nút <strong>🇻🇳 Thuyết minh</strong> trên thanh điều khiển player để xem lời thoại chạy theo thời gian thực.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Summary -->
+      <section id="panel-summary" class="sp-panel hidden" role="tabpanel" aria-labelledby="tab-btn-summary">
+        <div class="sp-summary-actions">
+          <button id="btn-summarize-now" class="sp-btn sp-btn-primary" type="button">
+            📝 Tóm tắt tới lúc này
+          </button>
+          <button id="btn-summarize-all" class="sp-btn sp-btn-secondary" type="button">
+            📝 Tóm tắt toàn bộ đã dịch
+          </button>
+        </div>
+
+        <div id="summary-status" class="sp-info-box hidden"></div>
+        <div id="summary-error" class="sp-error-box hidden"></div>
+
+        <div id="summary-scroll" class="sp-scroll-area">
+          <div id="summary-empty" class="sp-empty">
+            <div class="sp-empty-icon" aria-hidden="true">📝</div>
+            <p class="sp-empty-title">Tóm tắt nhanh nội dung &amp; các mốc chương</p>
+            <p class="sp-empty-sub">
+              Bấm một trong hai nút phía trên để tổng hợp ý chính kèm mốc thời gian bấm vào là tua thẳng trên YouTube.
+            </p>
+          </div>
+
+          <div id="summary-content" class="sp-summary-content hidden">
+            <article class="sp-card">
+              <div class="sp-card-head">
+                <h2 class="sp-card-title">Tổng quan</h2>
+                <span id="summary-meta" class="sp-badge subtle"></span>
+              </div>
+              <p id="summary-overview-text" class="sp-overview-text"></p>
+            </article>
+
+            <div class="sp-chapters-wrap">
+              <h2 class="sp-section-heading">Các mốc chính (bấm để tua)</h2>
+              <div id="summary-chapters" class="sp-chapters-list" role="list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: Glossary -->
+      <section id="panel-glossary" class="sp-panel hidden" role="tabpanel" aria-labelledby="tab-btn-glossary">
+        <div class="sp-glossary-top">
+          <p class="sp-glossary-desc">
+            Ghim thuật ngữ chuyên ngành hoặc tên riêng để Whisper &amp; AI giữ đúng nghĩa / cách đọc. Tự động đồng bộ ngay với tab YouTube.
+          </p>
+
+          <form id="glossary-form" class="sp-glossary-form">
+            <div class="sp-glossary-inputs">
+              <input
+                id="glossary-source"
+                class="sp-input"
+                type="text"
+                maxlength="80"
+                placeholder="Từ gốc EN (vd: SMTP)"
+                autocomplete="off"
+              />
+              <span class="sp-arrow" aria-hidden="true">→</span>
+              <input
+                id="glossary-target"
+                class="sp-input"
+                type="text"
+                maxlength="80"
+                placeholder="Cách đọc / giữ nguyên VI"
+                autocomplete="off"
+              />
+            </div>
+            <div class="sp-glossary-form-actions">
+              <button id="glossary-add-btn" class="sp-btn sp-btn-primary" type="submit">+ Thêm thuật ngữ</button>
+              <button id="glossary-preset-it-btn" class="sp-btn sp-btn-ghost" type="button">
+                ⚡ Bộ từ điển IT
+              </button>
+            </div>
+            <div id="glossary-feedback" class="sp-feedback hidden"></div>
+          </form>
+
+          <div class="sp-glossary-list-head">
+            <span class="sp-section-heading">Danh sách thuật ngữ</span>
+            <button id="glossary-clear-btn" class="sp-link-danger hidden" type="button">Xóa tất cả</button>
+          </div>
+        </div>
+
+        <div id="glossary-list" class="sp-scroll-area" role="list">
+          <div id="glossary-empty" class="sp-empty compact">
+            <p class="sp-empty-title">Chưa có thuật ngữ nào</p>
+            <p class="sp-empty-sub">Thêm từ như <strong>SMTP → SMTP</strong>, <strong>queue → hàng đợi</strong> hoặc bấm <strong>⚡ Bộ từ điển IT</strong>.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="sp-footer">
+      <span class="sp-shortcut-tip">Phím <strong>Q</strong>: Hỏi AI nhìn sơ đồ • Phím <strong>R</strong>: Nghe lại 1 câu gốc EN</span>
+    </footer>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

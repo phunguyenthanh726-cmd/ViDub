@@ -485,6 +485,107 @@ def _strip_english_fillers(text: str) -> str:
     return stripped if stripped else cleaned
 
 
+def _normalize_glossary_pairs(glossary: Optional[list]) -> list[tuple[str, str]]:
+    if not glossary:
+        return []
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for item in glossary:
+        if isinstance(item, dict):
+            src = _normalize_single_line(str(item.get("source") or ""))
+            tgt = _normalize_single_line(str(item.get("target") or ""))
+        else:
+            src = _normalize_single_line(str(getattr(item, "source", "") or ""))
+            tgt = _normalize_single_line(str(getattr(item, "target", "") or ""))
+        if not src:
+            continue
+        key = src.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        pairs.append((src, tgt or src))
+        if len(pairs) >= 40:
+            break
+    return pairs
+
+
+def _apply_glossary_post_free(text_vi: str, glossary_pairs: list[tuple[str, str]]) -> str:
+    """Safely apply whole-word glossary substitutions for terms that stayed untranslated in free mode."""
+    if not text_vi or not glossary_pairs:
+        return text_vi
+    out = text_vi
+    for src, tgt in glossary_pairs:
+        if src.lower() == tgt.lower():
+            # Preserve exact casing of kept term when present as whole word
+            pattern = re.compile(rf"(?<!\w){re.escape(src)}(?!\w)", re.IGNORECASE)
+            out = pattern.sub(lambda _m, rep=tgt: rep, out)
+        else:
+            pattern = re.compile(rf"(?<!\w){re.escape(src)}(?!\w)", re.IGNORECASE)
+            out = pattern.sub(lambda _m, rep=tgt: rep, out)
+    return out
+
+
+def _extract_message_text(resp_json: object) -> str:
+    if not isinstance(resp_json, dict):
+        return ""
+    choices = resp_json.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+    if not isinstance(msg, dict):
+        return ""
+    content = msg.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            str(part.get("text") or "")
+            for part in content
+            if isinstance(part, dict) and part.get("text")
+        ]
+        return " ".join(p.strip() for p in parts if p.strip()).strip()
+    return str(content or "").strip()
+
+
+def _format_mmss(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    mins, secs = divmod(total, 60)
+    hours, mins = divmod(mins, 60)
+    if hours > 0:
+        return f"{hours:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+def _parse_timestamp_seconds(val: object) -> float:
+    if isinstance(val, (int, float)):
+        return max(0.0, float(val))
+    s = str(val or "").strip()
+    if not s:
+        return 0.0
+    try:
+        return max(0.0, float(s))
+    except ValueError:
+        pass
+    parts = s.split(":")
+    if len(parts) in {2, 3}:
+        try:
+            nums = [float(p) for p in parts]
+            if len(nums) == 2:
+                return max(0.0, nums[0] * 60.0 + nums[1])
+            return max(0.0, nums[0] * 3600.0 + nums[1] * 60.0 + nums[2])
+        except ValueError:
+            pass
+    return 0.0
+
+
+def _clean_spoken_vi(text: str) -> str:
+    """Clean markdown formatting so spoken Vietnamese answers read smoothly via TTS."""
+    cleaned = re.sub(r"```[\s\S]*?```", " ", text or "")
+    cleaned = re.sub(r"[*_`#]+", "", cleaned)
+    cleaned = re.sub(r"^\s*[-•]\s+", "", cleaned, flags=re.MULTILINE)
+    return _normalize_single_line(cleaned)
+
+
 def translate_streaming_window(
     segments: list[Segment],
     *,
@@ -495,16 +596,20 @@ def translate_streaming_window(
     llm_api_key: Optional[str] = None,
     llm_base_url: Optional[str] = None,
     llm_model: Optional[str] = None,
+    words_per_sec: float = 3.8,
+    glossary: Optional[list[dict[str, str]]] = None,
 ) -> list[Segment]:
     """
     Context-aware, duration-budgeted translation optimized for live streaming dubbing.
     Passes video title/topic + rolling previous (en, vi) pairs + per-segment target word budget
-    so Vietnamese narration stays natural, idiom-aware, and easy to tempo-lock.
+    (calibrated via `words_per_sec`) + optional mandatory `glossary` rules so Vietnamese narration
+    stays natural, idiom-aware, domain-accurate, and easy to tempo-lock.
     """
     if not segments:
         return []
 
     cleaned_texts = [_strip_english_fillers(s.text_en) for s in segments]
+    glossary_pairs = _normalize_glossary_pairs(glossary)
 
     if mode != "llm":
         chunks = _chunk_by_char_limit(cleaned_texts)
@@ -514,7 +619,7 @@ def translate_streaming_window(
             batch_texts = [cleaned_texts[i] for i in chunk_indices]
             batch_vi, use_mymemory = _translate_free_batch(batch_texts, prefer_mymemory=use_mymemory)
             for idx, vi_text in zip(chunk_indices, batch_vi):
-                translated_all[idx] = vi_text
+                translated_all[idx] = _apply_glossary_post_free(vi_text, glossary_pairs) if glossary_pairs else vi_text
         return [
             seg.model_copy(update={"text_vi": vi_text})
             for seg, vi_text in zip(segments, translated_all)
@@ -534,6 +639,8 @@ def translate_streaming_window(
                 llm_api_key=llm_api_key,
                 llm_base_url=llm_base_url,
                 llm_model=llm_model,
+                words_per_sec=words_per_sec,
+                glossary=glossary,
             )
             out_all.extend(sub_out)
             rolling.extend((s.text_en, s.text_vi) for s in sub_out if s.text_vi.strip())
@@ -569,6 +676,14 @@ def translate_streaming_window(
         if en.strip() and vi.strip()
     ]
 
+    glossary_block = ""
+    if glossary_pairs:
+        rules = "\n".join(f'- "{src}" -> "{tgt}"' for src, tgt in glossary_pairs)
+        glossary_block = (
+            "\nTừ điển thuật ngữ bắt buộc (Glossary — PHẢI dùng đúng cách viết/dịch sau khi xuất hiện):\n"
+            f"{rules}"
+        )
+
     system_prompt = (
         "Bạn là biên dịch viên thuyết minh trực tiếp (live dubbing) chuyên nghiệp từ tiếng Anh sang tiếng Việt.\n"
         "Yêu cầu bắt buộc:\n"
@@ -580,8 +695,10 @@ def translate_streaming_window(
         "6. Cô đọng câu vừa với ngân sách `target_max_words` của từng câu để giọng đọc khớp thời lượng gốc mà không phải tua nhanh.\n"
         '7. CHỈ trả về JSON hợp lệ dạng: {"translations": [{"id": 0, "vi": "..."}, ...]}. '
         "Không giải thích thêm, không bỏ sót bất kỳ id nào."
+        f"{glossary_block}"
     )
 
+    effective_wps = max(1.5, min(6.0, float(words_per_sec)))
     unique_indices = len({seg.index for seg in segments}) == len(segments)
     item_ids = [seg.index if unique_indices else i for i, seg in enumerate(segments)]
 
@@ -592,7 +709,7 @@ def translate_streaming_window(
             {
                 "id": item_id,
                 "duration_sec": dur,
-                "target_max_words": max(4, int(round(dur * 3.8))),
+                "target_max_words": max(4, int(round(dur * effective_wps))),
                 "en": cleaned_en,
             }
         )
@@ -644,8 +761,7 @@ def translate_streaming_window(
 
     try:
         resp_json = resp.json()
-        choices = resp_json.get("choices") if isinstance(resp_json, dict) else None
-        content = choices[0]["message"]["content"] if choices else ""
+        content = _extract_message_text(resp_json)
     except Exception as exc:
         raise RuntimeError(f"API dịch AI trả về phản hồi không đúng chuẩn OpenAI: {resp.text[:250]}") from exc
 
@@ -660,3 +776,356 @@ def translate_streaming_window(
         seg.model_copy(update={"text_vi": batch_map.get(item_id, cleaned_en)})
         for item_id, seg, cleaned_en in zip(item_ids, segments, cleaned_texts)
     ]
+
+
+def answer_live_question(
+    *,
+    question: str,
+    video_title: str,
+    context_lines: list[dict],
+    image_base64: Optional[str] = None,
+    llm_api_key: Optional[str] = None,
+    llm_base_url: Optional[str] = None,
+    llm_model: Optional[str] = None,
+) -> tuple[str, bool]:
+    """
+    Answer a viewer's question about the current video moment in natural spoken Vietnamese,
+    optionally attaching a captured video frame (multimodal vision).
+    Automatically recovers from deprecated 404 models and falls back to text-only if the
+    provider rejects image input with HTTP 400/422. Returns `(answer_vi, used_image)`.
+    """
+    cleaned_question = _normalize_single_line(question)
+    if not cleaned_question:
+        raise ValueError("Câu hỏi không được để trống.")
+
+    resolved_base = (llm_base_url or DEFAULT_LLM_BASE_URL).strip().rstrip("/")
+    resolved_model = (llm_model or DEFAULT_LLM_MODEL).strip()
+    resolved_key = (llm_api_key or DEFAULT_LLM_API_KEY).strip()
+
+    if not resolved_key and not _is_local_llm_url(resolved_base):
+        raise ValueError(
+            "Tính năng Hỏi AI yêu cầu API Key (hoặc dùng Ollama local tại http://localhost:11434/v1). "
+            "Hãy cấu hình AI trong popup ViDub Live."
+        )
+
+    endpoint = _build_chat_completions_url(resolved_base)
+    headers = {"Content-Type": "application/json"}
+    if resolved_key:
+        headers["Authorization"] = f"Bearer {resolved_key}"
+
+    transcript_entries: list[str] = []
+    for item in (context_lines or [])[-25:]:
+        if isinstance(item, dict):
+            start_s = float(item.get("start") or 0.0)
+            text_en = _normalize_single_line(str(item.get("text_en") or ""))
+            text_vi = _normalize_single_line(str(item.get("text_vi") or ""))
+        else:
+            start_s = float(getattr(item, "start", 0.0) or 0.0)
+            text_en = _normalize_single_line(str(getattr(item, "text_en", "") or ""))
+            text_vi = _normalize_single_line(str(getattr(item, "text_vi", "") or ""))
+        if not text_en and not text_vi:
+            continue
+        ts = _format_mmss(start_s)
+        if text_en and text_vi:
+            transcript_entries.append(f"[{ts}] EN: {text_en} | VI: {text_vi}")
+        else:
+            transcript_entries.append(f"[{ts}] {text_vi or text_en}")
+
+    context_block = "\n".join(transcript_entries)[-3600:] if transcript_entries else "(Chưa có lời thoại gần đây)"
+
+    image_data_url: Optional[str] = None
+    if image_base64:
+        raw_img = "".join(str(image_base64).split()).strip()
+        if raw_img and len(raw_img) <= 8_000_000:
+            if raw_img.startswith("data:image/") and ";base64," in raw_img:
+                image_data_url = raw_img
+            else:
+                image_data_url = f"data:image/jpeg;base64,{raw_img}"
+
+    system_prompt = (
+        "Bạn là trợ lý học tập AI của ViDub Live giúp người xem hiểu ngay nội dung video tiếng Anh. "
+        "Hãy trả lời bằng tiếng Việt tự nhiên, rõ ràng, súc tích (2 đến 4 câu ngắn) để đọc thành tiếng nghe dễ hiểu. "
+        "KHÔNG dùng markdown, không liệt kê gạch đầu dòng hay ký hiệu ** hoặc ```. "
+        "Nếu có ảnh khung hình video đi kèm (sơ đồ, code, biểu đồ, slide), hãy kết hợp mô tả chính xác những gì thấy trên màn hình với lời thoại gần đây."
+    )
+
+    user_text = (
+        f"Tiêu đề video: {_normalize_single_line(video_title) or 'Video'}\n"
+        f"Lời thoại gần thời điểm hiện tại:\n{context_block}\n\n"
+        f"Câu hỏi của người xem: {cleaned_question}"
+    )
+
+    sent_image = bool(image_data_url)
+    user_content: object = (
+        [
+            {"type": "text", "text": user_text},
+            {"type": "image_url", "image_url": {"url": image_data_url}},
+        ]
+        if sent_image
+        else user_text
+    )
+
+    body: dict[str, object] = {
+        "model": resolved_model,
+        "temperature": 0.3,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+    }
+
+    resp: Optional[httpx.Response] = None
+    last_exc: Optional[Exception] = None
+    retried_deprecated_model = False
+    retried_text_only = False
+    transient_retries = 0
+
+    with httpx.Client(timeout=45.0) as client:
+        for _ in range(6):
+            try:
+                resp = client.post(endpoint, headers=headers, json=body)
+                if resp.status_code == 404 and not retried_deprecated_model:
+                    replacement = _extract_recommended_model_from_404(resp.text, resolved_model)
+                    if replacement:
+                        resolved_model = replacement
+                        body["model"] = resolved_model
+                        retried_deprecated_model = True
+                        continue
+                if sent_image and not retried_text_only and resp.status_code in {400, 422}:
+                    sent_image = False
+                    retried_text_only = True
+                    body["messages"] = [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_text},
+                    ]
+                    continue
+                if resp.status_code in {429, 500, 502, 503, 504} and transient_retries < 2:
+                    transient_retries += 1
+                    time.sleep(0.6 * transient_retries)
+                    continue
+                break
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                if transient_retries < 2:
+                    transient_retries += 1
+                    time.sleep(0.6 * transient_retries)
+                    continue
+                raise RuntimeError(f"Không thể kết nối API hỏi AI ({endpoint}): {exc}") from exc
+
+    if resp is None:
+        raise RuntimeError(f"Không nhận được phản hồi từ API hỏi AI: {last_exc}")
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Lỗi API hỏi AI ({resp.status_code}): {resp.text[:300]}")
+
+    try:
+        raw_answer = _extract_message_text(resp.json())
+    except Exception as exc:
+        raise RuntimeError(f"API hỏi AI trả về phản hồi không đúng chuẩn OpenAI: {resp.text[:250]}") from exc
+
+    answer_vi = _clean_spoken_vi(raw_answer)
+    if not answer_vi:
+        answer_vi = "Xin lỗi, tôi chưa nhận được câu trả lời rõ ràng cho đoạn này."
+    return answer_vi, sent_image
+
+
+def _extractive_fallback_summary(video_title: str, cues: list[dict]) -> tuple[str, list[dict]]:
+    if not cues:
+        return "Chưa có đủ lời thoại để tóm tắt video này.", []
+
+    normalized: list[tuple[float, float, str]] = []
+    for item in cues:
+        if isinstance(item, dict):
+            start = float(item.get("start") or 0.0)
+            end = float(item.get("end") or start)
+            text = _normalize_single_line(str(item.get("text_vi") or item.get("text_en") or ""))
+        else:
+            start = float(getattr(item, "start", 0.0) or 0.0)
+            end = float(getattr(item, "end", start) or start)
+            text = _normalize_single_line(
+                str(getattr(item, "text_vi", "") or getattr(item, "text_en", "") or "")
+            )
+        if text:
+            normalized.append((start, max(start, end), text))
+
+    if not normalized:
+        return "Chưa có đủ lời thoại để tóm tắt video này.", []
+
+    num_chapters = min(5, max(1, (len(normalized) + 3) // 4))
+    chunk_size = max(1, (len(normalized) + num_chapters - 1) // num_chapters)
+
+    chapters: list[dict] = []
+    for i in range(0, len(normalized), chunk_size):
+        grp = normalized[i : i + chunk_size]
+        ch_start = grp[0][0]
+        ch_end = grp[-1][1]
+        joined = " ".join(t for _s, _e, t in grp)
+        summary_snippet = joined[:220].rsplit(" ", 1)[0].strip() + "..." if len(joined) > 220 else joined
+        chapters.append(
+            {
+                "timestamp": round(ch_start, 2),
+                "title": f"Phần {len(chapters) + 1} ({_format_mmss(ch_start)}–{_format_mmss(ch_end)})",
+                "summary": summary_snippet,
+            }
+        )
+
+    title_clean = _normalize_single_line(video_title) or "Video"
+    lead = " ".join(t for _s, _e, t in normalized[:3])
+    lead_snippet = lead[:240].rsplit(" ", 1)[0].strip() + "..." if len(lead) > 240 else lead
+    overview = f"Tóm tắt nhanh ({len(normalized)} câu) — {title_clean}: {lead_snippet}"
+    return overview, chapters
+
+
+def summarize_live_transcript(
+    *,
+    video_title: str,
+    cues: list[dict],
+    llm_api_key: Optional[str] = None,
+    llm_base_url: Optional[str] = None,
+    llm_model: Optional[str] = None,
+) -> tuple[str, list[dict]]:
+    """
+    Summarize live transcript cues into `(overview, chapters)` where each chapter has
+    `timestamp`, `title`, and `summary`. Falls back gracefully to a structured extractive
+    summary if no LLM key is available (for remote endpoints) or if JSON parsing fails.
+    """
+    if not cues:
+        return "Chưa có đủ lời thoại để tóm tắt video này.", []
+
+    resolved_base = (llm_base_url or DEFAULT_LLM_BASE_URL).strip().rstrip("/")
+    resolved_model = (llm_model or DEFAULT_LLM_MODEL).strip()
+    resolved_key = (llm_api_key or DEFAULT_LLM_API_KEY).strip()
+
+    if not resolved_key and not _is_local_llm_url(resolved_base):
+        return _extractive_fallback_summary(video_title, cues)
+
+    endpoint = _build_chat_completions_url(resolved_base)
+    headers = {"Content-Type": "application/json"}
+    if resolved_key:
+        headers["Authorization"] = f"Bearer {resolved_key}"
+
+    # Format transcript lines concisely, downsampling evenly if very long.
+    prepared: list[tuple[float, str]] = []
+    for item in cues:
+        if isinstance(item, dict):
+            start = float(item.get("start") or 0.0)
+            txt = _normalize_single_line(str(item.get("text_vi") or item.get("text_en") or ""))
+        else:
+            start = float(getattr(item, "start", 0.0) or 0.0)
+            txt = _normalize_single_line(
+                str(getattr(item, "text_vi", "") or getattr(item, "text_en", "") or "")
+            )
+        if txt:
+            prepared.append((start, txt))
+
+    if not prepared:
+        return "Chưa có đủ lời thoại để tóm tắt video này.", []
+
+    if len(prepared) > 120:
+        step = len(prepared) / 120.0
+        prepared = [prepared[int(i * step)] for i in range(120)]
+
+    lines = [f"[{_format_mmss(st)} | {round(st, 1)}s] {txt}" for st, txt in prepared]
+    transcript_blob = "\n".join(lines)[:12000]
+
+    system_prompt = (
+        "Bạn là biên tập viên tóm tắt nội dung video bằng tiếng Việt. "
+        "Hãy phân tích lời thoại có mốc thời gian và trả về DUY NHẤT JSON hợp lệ theo đúng cấu trúc:\n"
+        '{"overview": "Tóm tắt tổng quan 2-3 câu ngắn gọn bằng tiếng Việt", '
+        '"chapters": [{"timestamp": 0.0, "title": "Tiêu đề ngắn gọn", "summary": "Ý chính 1-2 câu"}]}.\n'
+        "Quy tắc: tạo 3 đến 6 chương (hoặc ít hơn nếu video ngắn), `timestamp` là số giây (float) tương ứng mốc bắt đầu của chương trong lời thoại, "
+        "sắp xếp tăng dần theo thời gian, KHÔNG giải thích thêm ngoài JSON."
+    )
+
+    user_content = (
+        f"Tiêu đề video: {_normalize_single_line(video_title) or 'Video'}\n"
+        f"Lời thoại:\n{transcript_blob}"
+    )
+
+    body = {
+        "model": resolved_model,
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ],
+    }
+
+    resp: Optional[httpx.Response] = None
+    last_exc: Optional[Exception] = None
+    retried_deprecated_model = False
+    transient_retries = 0
+
+    with httpx.Client(timeout=45.0) as client:
+        for _ in range(5):
+            try:
+                resp = client.post(endpoint, headers=headers, json=body)
+                if resp.status_code == 404 and not retried_deprecated_model:
+                    replacement = _extract_recommended_model_from_404(resp.text, resolved_model)
+                    if replacement:
+                        resolved_model = replacement
+                        body["model"] = resolved_model
+                        retried_deprecated_model = True
+                        continue
+                if resp.status_code in {429, 500, 502, 503, 504} and transient_retries < 2:
+                    transient_retries += 1
+                    time.sleep(0.6 * transient_retries)
+                    continue
+                break
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                if transient_retries < 2:
+                    transient_retries += 1
+                    time.sleep(0.6 * transient_retries)
+                    continue
+                raise RuntimeError(f"Không thể kết nối API tóm tắt AI ({endpoint}): {exc}") from exc
+
+    if resp is None:
+        raise RuntimeError(f"Không nhận được phản hồi từ API tóm tắt AI: {last_exc}")
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Lỗi API tóm tắt AI ({resp.status_code}): {resp.text[:300]}")
+
+    try:
+        raw_content = _extract_message_text(resp.json())
+    except Exception:
+        return _extractive_fallback_summary(video_title, cues)
+
+    try:
+        parsed = _extract_json_payload(raw_content)
+        if not isinstance(parsed, dict):
+            raise ValueError("Summary JSON root must be an object.")
+        overview = _normalize_single_line(str(parsed.get("overview") or ""))
+        raw_chapters = parsed.get("chapters")
+        chapters: list[dict] = []
+        if isinstance(raw_chapters, list):
+            for ch in raw_chapters:
+                if not isinstance(ch, dict):
+                    continue
+                ts = round(_parse_timestamp_seconds(ch.get("timestamp", 0.0)), 2)
+                title = _normalize_single_line(str(ch.get("title") or ""))
+                summary = _normalize_single_line(str(ch.get("summary") or ""))
+                if not title and not summary:
+                    continue
+                chapters.append(
+                    {
+                        "timestamp": ts,
+                        "title": title or f"Mốc {_format_mmss(ts)}",
+                        "summary": summary or title,
+                    }
+                )
+        chapters.sort(key=lambda item: float(item["timestamp"]))
+        if not overview and not chapters:
+            raise ValueError("Empty summary payload.")
+        if not overview:
+            fallback_ov, _ = _extractive_fallback_summary(video_title, cues)
+            overview = fallback_ov
+        if not chapters:
+            _, fallback_ch = _extractive_fallback_summary(video_title, cues)
+            chapters = fallback_ch
+        return overview, chapters
+    except Exception:
+        fallback_ov, fallback_ch = _extractive_fallback_summary(video_title, cues)
+        cleaned_plain = _clean_spoken_vi(raw_content)
+        if cleaned_plain:
+            plain_ov = cleaned_plain[:420].rsplit(" ", 1)[0].strip() + "..." if len(cleaned_plain) > 420 else cleaned_plain
+            return plain_ov, fallback_ch
+        return fallback_ov, fallback_ch

@@ -262,8 +262,8 @@ def test_live_session_manager_and_api_end_to_end_with_seek_and_disk_cache(tmp_pa
 
     def fake_extractor(audio_source, start_sec, duration_sec, out_wav, http_headers=None):
         transcriber_calls.append(start_sec)
-        # Make chunk starting at 12.0s pause briefly so a seek can supersede it cleanly
-        if 10.0 <= start_sec <= 13.0 and not gate_slow_chunk.is_set():
+        # Make chunk starting at 6.5s-13.0s pause briefly so a seek can supersede it cleanly
+        if 6.0 <= start_sec <= 13.0 and not gate_slow_chunk.is_set():
             gate_slow_chunk.wait(timeout=0.35)
         make_tone_wav(out_wav, duration=min(duration_sec, 2.0), freq=440.0)
         return out_wav
@@ -776,10 +776,12 @@ def test_partial_disk_cache_skips_covered_range_without_duplicate_cues(tmp_path:
             break
         time.sleep(0.05)
 
+    from app.services.live_session import CHUNK_OVERLAP_SEC
+
     assert session.snapshot().status == "ready"
-    # Must NOT have re-extracted 0.0s — jumped straight to 14.0 - 2.0 = 12.0s!
+    # Must NOT have re-extracted 0.0s — jumped straight to 14.0 - CHUNK_OVERLAP_SEC!
     assert 0.0 not in extracted_starts
-    assert extracted_starts[0] == 12.0
+    assert extracted_starts[0] == round(14.0 - CHUNK_OVERLAP_SEC, 1)
     cues = session.get_cues_after(-1)
     assert cues[0].cue_id == "c_00001000_cached0001"
     mgr2.close_session(session.session_id)
@@ -1137,22 +1139,22 @@ vm.runInNewContext(code, sandbox);
   video.dispatch("ratechange");
   assert(dub.playbackRate > 1.8 && dub.playbackRate <= 2.05, "mid-cue 1.5x rate wrong: " + dub.playbackRate);
 
-  // 4. End cue 1 with gap -> restore original volume cleanly WITHOUT async volumechange decay!
+  // 4. End cue 1 with gap -> background original volume stays STABLY ducked (no loud/soft pumping!)
   video.playbackRate = 1.0;
   dub.ended = true;
   dub.onended();
   await new Promise(r => setTimeout(r, 420));
-  assert(video.volume > 0.95, "baseVolume decayed on restore! volume=" + video.volume);
+  assert(video.volume < 0.25, "original volume must stay stably ducked between cues! volume=" + video.volume);
 
-  // 5. Repeat duck/restore cycle -> verify NO exponential decay across cues!
+  // 5. Cue 2 plays cleanly while background stays locked at bgVolume (no exponential decay!)
   video.currentTime = 3.3;
   await new Promise(r => setTimeout(r, 180));
   assert(dub.src.startsWith("blob:"), "cue 2 should play");
-  assert(video.volume < 0.25, "cue 2 should duck volume");
+  assert(video.volume < 0.25, "cue 2 should keep volume ducked");
   dub.ended = true;
   dub.onended();
-  await new Promise(r => setTimeout(r, 420));
-  assert(video.volume > 0.95, "baseVolume decayed after 2nd cycle! volume=" + video.volume);
+  await new Promise(r => setTimeout(r, 220));
+  assert(video.volume < 0.25, "original volume must stay stably ducked after cue 2! volume=" + video.volume);
 
   // 6. Test seeked AFTER syncTick already saw new currentTime (the race bug!)
   const seeksBefore = bgCalls.filter(c => c.type === "VIDUB_SEEK").length;
@@ -1164,16 +1166,18 @@ vm.runInNewContext(code, sandbox);
   assert(seeksAfter > seeksBefore, "seeked MUST send VIDUB_SEEK even after syncTick ran!");
   assert(!dub.paused && dub.src.startsWith("blob:"), "rewound cue 1 must replay!");
 
-  // 7. Test YouTube Ad interruption stops dub & restores volume
+  // 7. Test YouTube Ad interruption stops dub & restores full baseVolume
   player.classList.add("ad-showing");
-  await new Promise(r => setTimeout(r, 150));
+  await new Promise(r => setTimeout(r, 380));
   assert(dub.paused && dub.src === "", "ad must stop active dub cue");
+  assert(video.volume > 0.95, "ad must restore full baseVolume! volume=" + video.volume);
   player.classList.remove("ad-showing");
 
-  // 8. Stop live dub -> revokes Blob URLs & sends CLOSE
+  // 8. Stop live dub -> revokes Blob URLs, restores full baseVolume & sends CLOSE
   const closesBefore = bgCalls.filter(c => c.type === "VIDUB_CLOSE_SESSION").length;
   btn.dispatch("click", { stopPropagation() {} });
-  await new Promise(r => setTimeout(r, 40));
+  await new Promise(r => setTimeout(r, 380));
+  assert(video.volume > 0.95, "stop must restore full baseVolume! volume=" + video.volume);
   assert(revoked.length >= 2, "must revoke blob URLs on stop, revoked=" + revoked.length);
   assert(bgCalls.filter(c => c.type === "VIDUB_CLOSE_SESSION").length > closesBefore, "must close backend session");
 

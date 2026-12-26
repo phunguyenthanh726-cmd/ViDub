@@ -22,6 +22,15 @@
       Chưa bật ViDub Local! Hãy mở <strong>run.bat</strong> trong thư mục ViDub rồi thử lại.
     </div>
 
+    <div class="quick-panel-bar">
+      <button id="openSidePanelBtn" class="btn-sidepanel" type="button">
+        📋 Mở Bảng Lời thoại &amp; Từ điển (Side Panel)
+      </button>
+      <p class="shortcut-hint">
+        Phím <strong>Q</strong>: Hỏi AI nhìn sơ đồ • Phím <strong>R</strong>: Nghe lại 1 câu gốc EN
+      </p>
+    </div>
+
     <div class="section">
       <label class="label" for="voice">Giọng đọc tiếng Việt</label>
       <select id="voice" class="input">
@@ -29,6 +38,11 @@
         <option value="vi-VN-NamMinhNeural">Nam Minh (Nam — Trầm ấm, rõ ràng)</option>
       </select>
     </div>
+
+    <label class="toggle compact-toggle">
+      <span>Tự đổi giọng Nam / Nữ theo người nói</span>
+      <input id="multiSpeaker" type="checkbox" />
+    </label>
 
     <div class="section">
       <label class="label" for="sourceMode">Nguồn lời thoại (Chống Auto-Sub lỗi)</label>
@@ -40,7 +54,21 @@
     </div>
 
     <div class="section">
-      <label class="label" for="whisperModel">Mô hình Whisper Local</label>
+      <label class="label" for="asrProvider">Nhận diện giọng nói (ASR / Tốc độ)</label>
+      <select id="asrProvider" class="input">
+        <option value="auto">Tự động (Ưu tiên Groq Cloud siêu tốc nếu có Key)</option>
+        <option value="groq">Groq Cloud Whisper Large-v3-Turbo (Free 8h/ngày • 200x)</option>
+        <option value="local">Whisper Local trên máy (100% Offline)</option>
+      </select>
+    </div>
+
+    <div id="asr-key-box" class="llm-box hidden">
+      <label class="label" for="asrApiKey">Groq API Key cho Whisper (trống nếu dùng Groq dịch ở dưới / .env)</label>
+      <input id="asrApiKey" type="password" class="input" placeholder="gsk_..." />
+    </div>
+
+    <div class="section">
+      <label class="label" for="whisperModel">Mô hình Whisper Local (dự phòng khi chạy Offline)</label>
       <select id="whisperModel" class="input">
         <option value="base">Base (Cân bằng nhanh/chuẩn — Khuyên dùng CPU)</option>
         <option value="small">Small (Chính xác hơn, chậm hơn chút)</option>
@@ -52,7 +80,7 @@
     <div class="section">
       <label class="label" for="translatorPreset">Bộ dịch Anh → Việt</label>
       <select id="translatorPreset" class="input">
-        <option value="gemini">Gemini 3.5 Flash-Lite (Khuyên dùng — Miễn phí & Chuẩn)</option>
+        <option value="gemini">Gemini 3.5 Flash-Lite (Khuyên dùng — Miễn phí &amp; Chuẩn)</option>
         <option value="groq">Groq Llama 3.3 (Siêu tốc ~0.4s — Miễn phí)</option>
         <option value="openai">OpenAI GPT-4o Mini</option>
         <option value="ollama">Ollama Local (100% Offline)</option>
@@ -93,10 +121,39 @@
       <input id="maxSpeed" type="range" min="1.10" max="1.75" step="0.05" value="1.35" />
     </div>
 
-    <label class="toggle">
-      <span>Hiện phụ đề tiếng Việt khớp giọng đọc</span>
-      <input id="showSubtitles" type="checkbox" checked />
+    <label class="toggle compact-toggle">
+      <span>Tự tạm dừng chờ đệm (chống khuyết câu khi CPU chậm)</span>
+      <input id="autoBufferPause" type="checkbox" checked />
     </label>
+
+    <label class="toggle compact-toggle">
+      <span>Tự cân độ cô đọng theo tốc độ YouTuber</span>
+      <input id="autoCompress" type="checkbox" checked />
+    </label>
+
+    <div class="sub-box">
+      <div class="section sub-row">
+        <label class="label" for="subtitleMode">Chế độ phụ đề nổi</label>
+        <select id="subtitleMode" class="input">
+          <option value="vi">Chỉ tiếng Việt</option>
+          <option value="bilingual">Song ngữ Anh – Việt</option>
+          <option value="off">Ẩn phụ đề</option>
+        </select>
+      </div>
+
+      <label class="toggle compact-toggle">
+        <span>Hiện phụ đề tiếng Việt khớp giọng đọc</span>
+        <input id="showSubtitles" type="checkbox" checked />
+      </label>
+
+      <div class="section sub-slider-row">
+        <div class="slider-head">
+          <span class="label">Cỡ chữ phụ đề</span>
+          <strong id="subtitleFontSizeVal">19px</strong>
+        </div>
+        <input id="subtitleFontSize" type="range" min="14" max="30" step="1" value="19" />
+      </div>
+    </div>
 
     <details class="advanced-box">
       <summary>Cài đặt nâng cao (Server URL)</summary>

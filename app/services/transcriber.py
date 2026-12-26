@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import threading
+import time
 import wave
 from pathlib import Path
 from typing import Callable, Optional
 
+import httpx
 import numpy as np
 
-from app.config import WHISPER_COMPUTE_TYPE, WHISPER_DEVICE
+from app.config import GROQ_WHISPER_MODEL, WHISPER_COMPUTE_TYPE, WHISPER_DEVICE
 from app.models import Segment
+
+
+GROQ_TRANSCRIPTION_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 
 
 _MODEL_CACHE: dict[tuple[str, str, str], object] = {}
@@ -96,6 +101,8 @@ def transcribe_audio(
     language: str = "en",
     total_duration: float = 0.0,
     initial_prompt: Optional[str] = None,
+    beam_size: int = 5,
+    condition_on_previous_text: bool = True,
     progress_cb: Optional[Callable[[int, str], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
 ) -> list[Segment]:
@@ -115,21 +122,30 @@ def transcribe_audio(
     if progress_cb:
         progress_cb(12, "Đang nhận diện giọng nói tiếng Anh...")
 
-    def _collect(use_vad: bool) -> list[Segment]:
+    def _collect(
+        use_vad: bool,
+        slice_audio: Optional[np.ndarray] = None,
+        offset_sec: float = 0.0,
+    ) -> list[Segment]:
         if cancel_check and cancel_check():
             return []
+        target_audio = audio_array if slice_audio is None else slice_audio
         kwargs = {
             "language": language or "en",
-            "beam_size": 5,
+            "beam_size": max(1, int(beam_size)),
             "vad_filter": use_vad,
-            "condition_on_previous_text": True,
+            "condition_on_previous_text": bool(condition_on_previous_text),
         }
         if initial_prompt and initial_prompt.strip():
             kwargs["initial_prompt"] = initial_prompt.strip()
         if use_vad:
-            kwargs["vad_parameters"] = {"min_silence_duration_ms": 400}
+            kwargs["vad_parameters"] = {
+                "threshold": 0.35,
+                "min_silence_duration_ms": 300,
+                "speech_pad_ms": 300,
+            }
 
-        raw_segments, info = model.transcribe(audio_array, **kwargs)
+        raw_segments, info = model.transcribe(target_audio, **kwargs)
         duration = total_duration or float(getattr(info, "duration", 0.0) or 0.0)
         items: list[Segment] = []
 
@@ -143,14 +159,14 @@ def transcribe_audio(
             no_speech_prob = float(getattr(seg, "no_speech_prob", 0.0) or 0.0)
             avg_logprob = float(getattr(seg, "avg_logprob", 0.0) or 0.0)
             compression_ratio = float(getattr(seg, "compression_ratio", 0.0) or 0.0)
-            if compression_ratio >= 2.8:
+            if compression_ratio >= 3.2:
                 continue
             if not use_vad and no_speech_prob >= 0.72 and avg_logprob <= -1.0:
                 continue
             if use_vad and no_speech_prob >= 0.85 and avg_logprob <= -1.1:
                 continue
-            start = max(0.0, float(seg.start))
-            end = max(start + 0.08, float(seg.end))
+            start = max(0.0, offset_sec + float(seg.start))
+            end = max(start + 0.08, offset_sec + float(seg.end))
             items.append(
                 Segment(
                     index=len(items),
@@ -159,7 +175,7 @@ def transcribe_audio(
                     text_en=text,
                 )
             )
-            if progress_cb and duration > 0:
+            if progress_cb and duration > 0 and slice_audio is None:
                 pct = int(min(98, 12 + (end / duration) * 86))
                 progress_cb(pct, f"Đang nhận diện lời thoại... ({len(items)} câu)")
         return items
@@ -172,6 +188,59 @@ def transcribe_audio(
         if progress_cb:
             progress_cb(50, "Thử nhận diện lại không dùng bộ lọc VAD cho đoạn âm thanh nhỏ...")
         collected = _collect(use_vad=False)
+    elif collected:
+        # Mid-Chunk VAD Gap Recovery: rescue loud >=4s leading/internal/trailing gaps skipped by Silero VAD.
+        sample_rate = 16000
+        audio_dur = len(audio_array) / float(sample_rate)
+        if audio_dur >= 4.0:
+            ordered = sorted(collected, key=lambda s: (s.start, s.end))
+            gaps: list[tuple[float, float]] = []
+            if ordered[0].start >= 4.0:
+                gaps.append((0.0, ordered[0].start))
+            for prev_seg, next_seg in zip(ordered, ordered[1:]):
+                if next_seg.start - prev_seg.end >= 4.0:
+                    gaps.append((prev_seg.end, next_seg.start))
+            if audio_dur - ordered[-1].end >= 4.0:
+                gaps.append((ordered[-1].end, audio_dur))
+
+            recovered: list[Segment] = []
+            for gap_start, gap_end in gaps:
+                if cancel_check and cancel_check():
+                    return []
+                lo = max(0, int(gap_start * sample_rate))
+                hi = min(len(audio_array), int(gap_end * sample_rate))
+                if hi <= lo:
+                    continue
+                gap_slice = audio_array[lo:hi]
+                rms = float(np.sqrt(np.mean(np.square(gap_slice))))
+                if rms < 0.012:
+                    continue
+                rescued = _collect(use_vad=False, slice_audio=gap_slice, offset_sec=gap_start)
+                for rseg in rescued:
+                    # Clamp to gap bounds and avoid duplicating existing segments
+                    if rseg.end <= gap_start + 0.05 or rseg.start >= gap_end - 0.05:
+                        continue
+                    clamped_start = max(gap_start, rseg.start)
+                    clamped_end = min(gap_end, rseg.end)
+                    if clamped_end - clamped_start < 0.1:
+                        continue
+                    overlaps_existing = any(
+                        min(clamped_end, es.end) - max(clamped_start, es.start) > 0.25
+                        for es in collected
+                    )
+                    if not overlaps_existing:
+                        recovered.append(
+                            rseg.model_copy(
+                                update={
+                                    "start": round(clamped_start, 3),
+                                    "end": round(clamped_end, 3),
+                                }
+                            )
+                        )
+            if recovered:
+                collected = sorted([*collected, *recovered], key=lambda s: (s.start, s.end))
+                for idx, seg in enumerate(collected):
+                    seg.index = idx
 
     if cancel_check and cancel_check():
         return []
@@ -179,3 +248,108 @@ def transcribe_audio(
     if progress_cb:
         progress_cb(100, f"Đã nhận diện xong {len(merged)} câu thoại.")
     return merged
+
+
+def transcribe_audio_groq(
+    wav_path: Path,
+    *,
+    api_key: str,
+    language: str = "en",
+    initial_prompt: Optional[str] = None,
+    model: str = GROQ_WHISPER_MODEL,
+    timeout_sec: float = 25.0,
+    cancel_check: Optional[Callable[[], bool]] = None,
+) -> list[Segment]:
+    """
+    Transcribe a short audio WAV slice using Groq Cloud Whisper (`whisper-large-v3-turbo`).
+    Free tier offers ~8h/day at ~200x realtime. Raises RuntimeError on API failure so callers
+    can seamlessly fall back to local `faster-whisper`.
+    """
+    key = (api_key or "").strip()
+    if not key:
+        raise ValueError("Missing Groq API key for cloud Whisper.")
+    if cancel_check and cancel_check():
+        return []
+    if not wav_path.exists() or wav_path.stat().st_size == 0:
+        return []
+
+    wav_bytes = wav_path.read_bytes()
+    data: dict[str, str] = {
+        "model": (model or GROQ_WHISPER_MODEL).strip(),
+        "language": (language or "en").strip(),
+        "response_format": "verbose_json",
+        "temperature": "0",
+    }
+    if initial_prompt and initial_prompt.strip():
+        data["prompt"] = initial_prompt.strip()[:220]
+
+    headers = {"Authorization": f"Bearer {key}"}
+    files = {"file": ("chunk.wav", wav_bytes, "audio/wav")}
+
+    resp: Optional[httpx.Response] = None
+    last_exc: Optional[Exception] = None
+    with httpx.Client(timeout=timeout_sec) as client:
+        for attempt in range(2):
+            if cancel_check and cancel_check():
+                return []
+            try:
+                resp = client.post(GROQ_TRANSCRIPTION_URL, headers=headers, data=data, files=files)
+                if resp.status_code in {429, 500, 502, 503, 504} and attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                break
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                if attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                raise RuntimeError(f"Groq Whisper connection error: {exc}") from exc
+
+    if resp is None:
+        raise RuntimeError(f"Groq Whisper returned no response: {last_exc}")
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Groq Whisper API error ({resp.status_code}): {resp.text[:250]}")
+
+    try:
+        payload = resp.json()
+    except Exception as exc:
+        raise RuntimeError(f"Groq Whisper invalid JSON response: {resp.text[:200]}") from exc
+
+    raw_segments = payload.get("segments") if isinstance(payload, dict) else None
+    items: list[Segment] = []
+    if isinstance(raw_segments, list):
+        for seg in raw_segments:
+            if not isinstance(seg, dict):
+                continue
+            text = " ".join(str(seg.get("text") or "").split()).strip()
+            if not text:
+                continue
+            no_speech_prob = float(seg.get("no_speech_prob") or 0.0)
+            avg_logprob = float(seg.get("avg_logprob") or 0.0)
+            compression_ratio = float(seg.get("compression_ratio") or 0.0)
+            if compression_ratio >= 3.2:
+                continue
+            if no_speech_prob >= 0.85 and avg_logprob <= -1.1:
+                continue
+            start = max(0.0, float(seg.get("start") or 0.0))
+            end = max(start + 0.08, float(seg.get("end") or (start + 0.08)))
+            items.append(
+                Segment(
+                    index=len(items),
+                    start=round(start, 3),
+                    end=round(end, 3),
+                    text_en=text,
+                )
+            )
+    elif isinstance(payload, dict) and str(payload.get("text") or "").strip():
+        dur = float(payload.get("duration") or 1.0)
+        items.append(
+            Segment(
+                index=0,
+                start=0.0,
+                end=round(max(0.1, dur), 3),
+                text_en=" ".join(str(payload["text"]).split()).strip(),
+            )
+        )
+
+    return merge_short_segments(items)

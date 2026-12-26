@@ -35,12 +35,16 @@ Tùy chọn CLI:
 .\.venv\Scripts\python.exe -m app --host 127.0.0.1 --port 8080 --no-browser
 ```
 
-## Xem & Thuyết minh Trực tiếp trên YouTube (ViDub Live Extension)
+## Xem & Thuyết minh Trực tiếp trên YouTube (ViDub Live v3 Extension)
 
-Không cần tải cả video hay chờ render lâu! Sau **~3–5 giây**, bạn có thể xem thẳng YouTube với giọng đọc tiếng Việt chạy song song:
-- **Bỏ qua hoàn toàn Auto-Sub lỗi của YouTube**: chỉ dùng sub gốc do chính tác giả tải lên (`subtitles`); nếu không có sẽ tự stream **Audio-Only chunk** vào **Whisper local** kèm `initial_prompt` (tiêu đề/kênh/mô tả) và ghép nối gối đầu `2s`.
-- **Micro-Bootstrap & Look-Ahead Buffer**: khởi động với đoạn đầu `14s`, phát ngay câu đầu tiên khi xong, tự động cuộn trước `75s` và hủy tức thì khi bạn tua (`seek`).
-- **Auto-Ducking & Elastic Tempo-Lock thời gian thực**: tự hạ âm lượng gốc xuống `15%` khi có tiếng Việt, tự bám theo `Pause / Play / 1.25x / 1.5x / 2x`, có phụ đề nổi tiếng Việt khớp giọng đọc và nút **💾 Lưu MP4**.
+Không cần tải cả video hay chờ render lâu! Sau **~2–4 giây**, bạn có thể xem thẳng YouTube với giọng đọc tiếng Việt chạy song song:
+- **Bỏ qua hoàn toàn Auto-Sub lỗi của YouTube**: chỉ dùng sub gốc do chính tác giả tải lên (`subtitles`); nếu không có sẽ tự stream **Audio-Only chunk** vào **Whisper local** kèm `initial_prompt` (tiêu đề/kênh/mô tả + từ điển thuật ngữ) và ghép nối gối đầu `2s`.
+- **Khởi động siêu nhanh (Fast Bootstrap)**: đoạn đầu rút gọn xuống `9.5s`, cắt khoảng lặng MP3 1-pass FFmpeg, song song hóa TTS 2 câu đầu tiên và tự cuộn trước `75s` (hủy tức thì khi bạn tua `seek`).
+- **Auto-Ducking, Elastic Tempo-Lock & Tự cân độ cô đọng**: tự hạ âm lượng gốc xuống `15%` khi có tiếng Việt, tự bám theo `Pause / Play / 1.25x / 1.5x / 2x`, tự hiệu chỉnh ngân sách từ (`auto_compress`) theo tốc độ nói của YouTuber.
+- **Hỏi AI nhìn sơ đồ / slide (Phím `Q` hoặc nút `❓`)**: tạm dừng video, tự chụp khung hình hiện tại + 65 giây lời thoại gần nhất gửi tới AI đa phương thức, hiển thị và **đọc thành tiếng** câu trả lời tiếng Việt rồi tiếp tục xem (`Esc`).
+- **Nghe lại 1 câu tiếng Anh gốc (Phím `R`)**: tua lại đúng câu vừa nghe, khôi phục 100% âm thanh gốc kèm phụ đề song ngữ EN–VI rồi tự bật lại thuyết minh tiếng Việt khi hết câu.
+- **Chrome Side Panel (Nút `📋`)**: xem **Lời thoại trực tiếp** (tìm kiếm, song ngữ, bấm để nhảy tới đúng mốc video), **Tóm tắt video theo chương** có mốc thời gian, và quản lý **Từ điển thuật ngữ (Glossary)** giúp Whisper & AI giữ đúng tên riêng/thuật ngữ IT.
+- **Phụ đề nổi Song ngữ & Đa giọng Nam/Nữ**: hỗ trợ chế độ Chỉ Việt / Song ngữ EN–VI kéo thả vị trí & cỡ chữ trực tiếp trên player, cùng tùy chọn **Đa giọng (Multi-Speaker)** tự nhận diện cao độ F0 phân biệt giọng Nam (`NamMinh`) / Nữ (`HoaiMy`) và nút **💾 Lưu MP4**.
 
 ### Cài đặt Extension trong 3 bước (Chrome / Edge)
 1. Mở trình duyệt và vào `chrome://extensions` (hoặc `edge://extensions`).

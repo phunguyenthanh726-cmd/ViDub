@@ -117,6 +117,23 @@ class VoicePreviewRequest(BaseModel):
 LiveSourceMode = Literal["manual_subs_first", "whisper_only", "auto"]
 LiveSourceKind = Literal["resolving", "manual_sub", "whisper_chunk"]
 LiveSessionStatus = Literal["initializing", "buffering", "streaming", "ready", "error", "closed"]
+LiveAsrProvider = Literal["auto", "groq", "local"]
+LiveStage = Literal[
+    "idle",
+    "resolving",
+    "extracting",
+    "whisper",
+    "translating",
+    "tts",
+    "waiting_lookahead",
+    "ready",
+    "error",
+]
+
+
+class GlossaryItem(BaseModel):
+    source: str = ""
+    target: str = ""
 
 
 class LiveSessionCreateRequest(BaseModel):
@@ -133,6 +150,12 @@ class LiveSessionCreateRequest(BaseModel):
     source_language: str = "en"
     title_hint: Optional[str] = None
     channel_hint: Optional[str] = None
+    glossary: list[GlossaryItem] = Field(default_factory=list)
+    auto_compress: bool = True
+    multi_speaker: bool = False
+    asr_provider: LiveAsrProvider = "auto"
+    asr_api_key: Optional[str] = Field(default=None, exclude=True)
+    full_video_mode: bool = False
 
     @field_validator("voice")
     @classmethod
@@ -140,6 +163,33 @@ class LiveSessionCreateRequest(BaseModel):
         if value not in VOICE_IDS:
             raise ValueError(f"Unsupported voice '{value}'. Allowed: {sorted(VOICE_IDS)}")
         return value
+
+    @field_validator("glossary", mode="before")
+    @classmethod
+    def normalize_glossary(cls, value: object) -> list[dict[str, str]]:
+        if not value or not isinstance(value, list):
+            return []
+        cleaned: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in value:
+            if isinstance(item, GlossaryItem):
+                src = item.source.strip()
+                tgt = item.target.strip()
+            elif isinstance(item, dict):
+                src = str(item.get("source") or "").strip()
+                tgt = str(item.get("target") or "").strip()
+            else:
+                continue
+            if not src:
+                continue
+            key = src.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            cleaned.append({"source": src[:120], "target": (tgt or src)[:120]})
+            if len(cleaned) >= 100:
+                break
+        return cleaned
 
 
 class LiveSeekRequest(BaseModel):
@@ -160,6 +210,64 @@ class LiveCue(BaseModel):
     audio_duration: float = 0.0
     suggested_rate: float = 1.0
     source_kind: Literal["manual_sub", "whisper_chunk"] = "whisper_chunk"
+    speaker: Optional[str] = None
+    voice_used: Optional[str] = None
+    pitch_used: str = "+0Hz"
+
+
+class LiveAskRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    current_time: float = Field(default=0.0, ge=0.0)
+    image_base64: Optional[str] = None
+    voice: Optional[str] = None
+    speak_answer: bool = True
+    llm_api_key: Optional[str] = Field(default=None, exclude=True)
+    llm_base_url: Optional[str] = None
+    llm_model: Optional[str] = None
+
+    @field_validator("question")
+    @classmethod
+    def strip_question(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Câu hỏi không được để trống.")
+        return cleaned
+
+    @field_validator("voice")
+    @classmethod
+    def validate_optional_voice(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or not str(value).strip():
+            return None
+        cleaned = str(value).strip()
+        if cleaned not in VOICE_IDS:
+            raise ValueError(f"Unsupported voice '{cleaned}'. Allowed: {sorted(VOICE_IDS)}")
+        return cleaned
+
+
+class LiveAskResponse(BaseModel):
+    answer_vi: str
+    audio_base64: Optional[str] = None
+    used_image: bool = False
+    context_cues_used: int = 0
+
+
+class LiveSummarizeRequest(BaseModel):
+    up_to_time: Optional[float] = Field(default=None, ge=0.0)
+    llm_api_key: Optional[str] = Field(default=None, exclude=True)
+    llm_base_url: Optional[str] = None
+    llm_model: Optional[str] = None
+
+
+class LiveSummaryItem(BaseModel):
+    timestamp: float
+    title: str
+    summary: str
+
+
+class LiveSummarizeResponse(BaseModel):
+    overview: str
+    chapters: list[LiveSummaryItem] = Field(default_factory=list)
+    cues_covered: int = 0
 
 
 class LiveSessionInfo(BaseModel):
@@ -176,3 +284,11 @@ class LiveSessionInfo(BaseModel):
     error: Optional[str] = None
     translator_mode: str = "free"
     voice: str = "vi-VN-HoaiMyNeural"
+    progress_pct: float = 0.0
+    covered_ranges: list[list[float]] = Field(default_factory=list)
+    stage: LiveStage = "idle"
+    processing_speed_x: float = 0.0
+    full_video_mode: bool = False
+    active_chunk_start: float = 0.0
+    active_chunk_end: float = 0.0
+    asr_provider_used: str = "local"

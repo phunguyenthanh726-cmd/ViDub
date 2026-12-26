@@ -40,6 +40,9 @@ DEFAULT_LLM_API_KEY: str = os.environ.get("VIDUB_LLM_API_KEY", "")
 DEFAULT_LLM_BASE_URL: str = os.environ.get("VIDUB_LLM_BASE_URL", "https://api.openai.com/v1")
 DEFAULT_LLM_MODEL: str = os.environ.get("VIDUB_LLM_MODEL", "gpt-4o-mini")
 
+DEFAULT_GROQ_API_KEY: str = os.environ.get("VIDUB_GROQ_API_KEY", "")
+GROQ_WHISPER_MODEL: str = os.environ.get("VIDUB_GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
+
 LLM_PRESETS: list[dict[str, str]] = [
     {
         "id": "gemini",

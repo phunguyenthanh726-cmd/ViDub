@@ -1,10 +1,12 @@
 :root {
   --bg: #0b0f17;
   --surface: #141b2b;
+  --surface-hover: #1b253b;
   --border: #28354f;
   --text: #edf2ff;
   --muted: #93a3c0;
   --accent: #6366f1;
+  --cyan: #06b6d4;
   --success: #10b981;
   --danger: #ef4444;
 }
@@ -23,7 +25,7 @@ body {
 }
 
 .popup {
-  padding: 14px;
+  padding: 13px 14px;
 }
 
 .header {
@@ -31,9 +33,9 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-bottom: 12px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .brand {
@@ -96,8 +98,42 @@ body {
   line-height: 1.4;
 }
 
-.section {
+.quick-panel-bar {
   margin-bottom: 10px;
+}
+
+.btn-sidepanel {
+  width: 100%;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(6, 182, 212, 0.16));
+  color: #e0e7ff;
+  border: 1px solid rgba(99, 102, 241, 0.48);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-sidepanel:hover {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.32), rgba(6, 182, 212, 0.24));
+  border-color: #818cf8;
+}
+
+.shortcut-hint {
+  margin: 5px 0 0;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.35;
+}
+
+.shortcut-hint strong {
+  color: #a5b4fc;
+}
+
+.section {
+  margin-bottom: 9px;
 }
 
 .label {
@@ -129,12 +165,21 @@ body {
   border-color: var(--accent);
 }
 
-.llm-box {
+.llm-box,
+.sub-box {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 9px;
   margin-bottom: 10px;
+}
+
+.sub-row {
+  margin-bottom: 6px;
+}
+
+.sub-slider-row {
+  margin-bottom: 0;
 }
 
 .field {
@@ -154,6 +199,10 @@ body {
   font-size: 11.5px;
 }
 
+.slider-head .label {
+  margin-bottom: 2px;
+}
+
 .slider-head strong {
   color: #a5b4fc;
 }
@@ -167,12 +216,18 @@ input[type="range"] {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   font-size: 12px;
-  margin: 8px 0 12px;
+  margin: 8px 0 11px;
   cursor: pointer;
 }
 
+.compact-toggle {
+  margin: 4px 0 9px;
+}
+
 .toggle input {
+  flex-shrink: 0;
   width: 16px;
   height: 16px;
   accent-color: var(--accent);
@@ -183,7 +238,7 @@ input[type="range"] {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 7px 9px;
-  margin-bottom: 12px;
+  margin-bottom: 11px;
 }
 
 .advanced-box summary {

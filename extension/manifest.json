@@ -1,10 +1,12 @@
 {
   "manifest_version": 3,
   "name": "ViDub Live — Thuyết minh YouTube trực tiếp",
-  "version": "1.0.0",
-  "description": "Xem video YouTube tiếng Anh có giọng thuyết minh tiếng Việt tự nhiên sau vài giây. Bỏ qua Auto-Sub lỗi, đồng bộ tốc độ & Auto-Ducking thời gian thực.",
+  "version": "3.0.0",
+  "description": "Xem video YouTube tiếng Anh có giọng thuyết minh tiếng Việt tự nhiên sau vài giây. Hỗ trợ hỏi AI nhìn sơ đồ (Q), nghe lại câu gốc (R), Side Panel lời thoại & từ điển, đa giọng Nam/Nữ.",
   "permissions": [
-    "storage"
+    "storage",
+    "sidePanel",
+    "activeTab"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",
@@ -13,6 +15,9 @@
   ],
   "background": {
     "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   },
   "action": {
     "default_popup": "popup.html",
@@ -34,6 +39,10 @@
         "https://www.youtube.com/*"
       ],
       "js": [
+        "shared.js",
+        "audio_engine.js",
+        "ui_overlay.js",
+        "ask_overlay.js",
         "content.js"
       ],
       "css": [

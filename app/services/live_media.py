@@ -5,8 +5,9 @@ import html
 import re
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal, Optional, Sequence
 
 import httpx
 
@@ -16,6 +17,7 @@ from app.services.ffmpeg_utils import (
     decode_to_pcm_wav,
     export_audio_mp3,
     get_ffmpeg_exe,
+    probe_media,
     probe_wav_duration,
 )
 from app.services.sync import trim_wav_silence
@@ -67,8 +69,36 @@ def _ts_to_seconds(hours: Optional[str], mins: str, secs: str, millis: str) -> f
     return h * 3600.0 + int(mins) * 60.0 + int(secs) + int(millis) / 1000.0
 
 
-def build_whisper_initial_prompt(title: str, channel: str = "", description: str = "") -> str:
-    """Build a compact <=220-char initial_prompt to help Whisper transcribe proper nouns & jargon accurately."""
+def _extract_glossary_source_terms(glossary: Optional[Sequence[object]]) -> list[str]:
+    if not glossary:
+        return []
+    terms: list[str] = []
+    seen: set[str] = set()
+    for item in glossary:
+        if isinstance(item, dict):
+            raw = str(item.get("source") or "")
+        elif isinstance(item, str):
+            raw = item
+        else:
+            raw = str(getattr(item, "source", "") or "")
+        cleaned = _WHITESPACE_RE.sub(" ", raw).strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        terms.append(cleaned)
+    return terms
+
+
+def build_whisper_initial_prompt(
+    title: str,
+    channel: str = "",
+    description: str = "",
+    glossary: Optional[Sequence[object]] = None,
+) -> str:
+    """Build a compact <=220-char initial_prompt to help Whisper transcribe proper nouns & glossary jargon accurately."""
     parts: list[str] = []
     clean_title = _WHITESPACE_RE.sub(" ", (title or "").strip())
     if clean_title:
@@ -76,6 +106,24 @@ def build_whisper_initial_prompt(title: str, channel: str = "", description: str
     clean_channel = _WHITESPACE_RE.sub(" ", (channel or "").strip())
     if clean_channel:
         parts.append(f"Channel: {clean_channel}.")
+
+    terms = _extract_glossary_source_terms(glossary)
+    if terms:
+        base_len = len(" ".join(parts))
+        # Ensure glossary terms stay inside the 220-char cap before appending description text.
+        prefix = "Terms: "
+        budget = max(0, 220 - base_len - (1 if parts else 0) - len(prefix) - 1)
+        chosen: list[str] = []
+        used = 0
+        for term in terms:
+            add_len = len(term) + (2 if chosen else 0)
+            if used + add_len > budget:
+                break
+            chosen.append(term)
+            used += add_len
+        if chosen:
+            parts.append(f"{prefix}{', '.join(chosen)}.")
+
     clean_desc = ""
     for line in (description or "").splitlines():
         candidate = _WHITESPACE_RE.sub(" ", line.strip())
@@ -83,7 +131,9 @@ def build_whisper_initial_prompt(title: str, channel: str = "", description: str
             clean_desc = candidate
             break
     if clean_desc:
-        parts.append(clean_desc)
+        current = " ".join(parts).strip()
+        if not current or len(current) < 205:
+            parts.append(clean_desc)
 
     prompt = " ".join(parts).strip()
     if len(prompt) > 220:
@@ -228,20 +278,52 @@ def _word_overlap_ratio(prev_text: str, curr_text: str) -> float:
     return hits / float(len(curr_head))
 
 
+def _whole_segment_overlap_ratio(prev_text: str, curr_text: str) -> float:
+    prev_words = _WORD_RE.findall(prev_text.lower())
+    curr_words = _WORD_RE.findall(curr_text.lower())
+    if not prev_words or not curr_words:
+        return 0.0
+    prev_tail = set(prev_words[-16:])
+    hits = sum(1 for w in curr_words if w in prev_tail)
+    return hits / float(len(curr_words))
+
+
 def _trim_repeated_prefix(prev_text: str, curr_text: str) -> str:
-    """If curr_text starts with 2+ words repeating the tail of prev_text, trim the duplicate prefix."""
+    """If curr_text starts with repeated words from the tail of prev_text, trim the duplicate prefix."""
     prev_words = _WORD_RE.findall(prev_text.lower())
     curr_tokens = curr_text.split()
     if len(prev_words) < 2 or len(curr_tokens) < 3:
         return curr_text
 
     curr_words = ["".join(_WORD_RE.findall(t.lower())) for t in curr_tokens]
-    max_k = min(len(prev_words), len(curr_words) - 1, 8)
+    max_k = min(len(prev_words), len(curr_words) - 1, 10)
     for k in range(max_k, 1, -1):
         if prev_words[-k:] == curr_words[:k]:
             trimmed = " ".join(curr_tokens[k:]).strip(" ,;:-—")
             if trimmed:
                 return trimmed
+
+    # Fuzzy anchor fallback: locate a short tail sequence inside the opening of curr_text
+    prev_tail = prev_words[-12:]
+    anchor_len = 3 if len(prev_tail) >= 4 else 2
+    max_search_end = min(14, len(curr_words) - 2)
+    best_cut = -1
+    if max_search_end >= anchor_len and len(prev_tail) >= anchor_len:
+        for p_idx in range(len(prev_tail) - anchor_len, -1, -1):
+            anchor = prev_tail[p_idx : p_idx + anchor_len]
+            if not all(anchor):
+                continue
+            for c_idx in range(0, max_search_end - anchor_len + 1):
+                if curr_words[c_idx : c_idx + anchor_len] == anchor:
+                    cut = c_idx + anchor_len
+                    if len(curr_words) - cut >= 2 and cut > best_cut:
+                        best_cut = cut
+            if best_cut > 0:
+                break
+    if best_cut > 0:
+        trimmed = " ".join(curr_tokens[best_cut:]).strip(" ,;:-—")
+        if trimmed:
+            return trimmed
     return curr_text
 
 
@@ -273,7 +355,8 @@ def stitch_chunk_segments(
             continue
 
         if floor_end > 0.0:
-            if midpoint <= floor_end - overlap_guard:
+            extends_far = abs_end > floor_end + 0.85
+            if not extends_far and midpoint <= floor_end - overlap_guard:
                 continue
             if abs_end <= floor_end + 0.15:
                 continue
@@ -283,7 +366,10 @@ def stitch_chunk_segments(
                 trimmed_text = _trim_repeated_prefix(prev_text, seg_text)
                 if trimmed_text != seg_text:
                     seg_text = trimmed_text
-                elif abs_start < floor_end - 0.15 and _word_overlap_ratio(prev_text, seg_text) >= 0.65:
+                elif (
+                    (not extends_far and abs_start < floor_end - 0.15 and _word_overlap_ratio(prev_text, seg_text) >= 0.65)
+                    or _whole_segment_overlap_ratio(prev_text, seg_text) >= 0.78
+                ):
                     continue
             if abs_start < floor_end:
                 abs_start = floor_end
@@ -543,10 +629,60 @@ def extract_audio_chunk_16k(
 
 def trim_and_measure_tts_mp3(raw_mp3: Path, out_mp3: Path) -> float:
     """
-    Trim leading/trailing silence from an Edge-TTS MP3 clip, re-encode cleanly to 128k MP3
-    atomically, and return exact trimmed duration in seconds for accurate browser tempo-locking.
+    Trim leading/trailing silence from an Edge-TTS MP3 clip via a fast 1-pass FFmpeg
+    silenceremove filter directly to atomic 128k MP3, measuring exact duration via probe_media.
+    Automatically falls back to the 2-pass PCM WAV trim if 1-pass fails or yields <= 0.05s.
     """
     out_mp3.parent.mkdir(parents=True, exist_ok=True)
+    token = uuid.uuid4().hex[:10]
+    tmp_onepass = out_mp3.with_name(f".{out_mp3.stem}.{token}.tmp.mp3")
+    try:
+        ffmpeg = get_ffmpeg_exe()
+        filter_expr = (
+            "silenceremove=start_periods=1:start_silence=0.02:start_threshold=-40dB,"
+            "areverse,"
+            "silenceremove=start_periods=1:start_silence=0.03:start_threshold=-40dB,"
+            "areverse"
+        )
+        proc = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-y",
+                "-i",
+                str(raw_mp3),
+                "-af",
+                filter_expr,
+                "-codec:a",
+                "libmp3lame",
+                "-b:a",
+                "128k",
+                "-f",
+                "mp3",
+                str(tmp_onepass),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        if proc.returncode == 0 and tmp_onepass.exists() and tmp_onepass.stat().st_size > 0:
+            dur = probe_media(tmp_onepass).duration
+            if dur > 0.05:
+                tmp_onepass.replace(out_mp3)
+                return round(dur, 3)
+    except Exception:
+        pass
+    finally:
+        if tmp_onepass.exists():
+            try:
+                tmp_onepass.unlink()
+            except OSError:
+                pass
+
+    # Fallback: existing 2-pass PCM WAV silence trim + atomic MP3 export
     with tempfile.TemporaryDirectory(prefix="vidub_trim_") as tmp_dir:
         tmp = Path(tmp_dir)
         dec_wav = tmp / "dec.wav"

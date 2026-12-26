@@ -23,6 +23,7 @@ async def synthesize_text_async(
     out_mp3: Path,
     *,
     rate: str = "+0%",
+    pitch: str = "+0Hz",
     max_retries: int = 5,
 ) -> Optional[Path]:
     """Synthesize a single Vietnamese text utterance to MP3 via Microsoft Edge-TTS."""
@@ -30,13 +31,19 @@ async def synthesize_text_async(
     if not cleaned:
         return None
 
+    resolved_pitch = (pitch or "+0Hz").strip() or "+0Hz"
     out_mp3.parent.mkdir(parents=True, exist_ok=True)
     last_err: Optional[Exception] = None
     for attempt in range(max_retries):
         try:
             if out_mp3.exists():
                 out_mp3.unlink()
-            communicate = edge_tts.Communicate(text=cleaned, voice=voice, rate=rate)
+            communicate = edge_tts.Communicate(
+                text=cleaned,
+                voice=voice,
+                rate=rate,
+                pitch=resolved_pitch,
+            )
             await communicate.save(str(out_mp3))
             if out_mp3.exists() and out_mp3.stat().st_size > 0:
                 return out_mp3
@@ -62,10 +69,18 @@ def synthesize_text(
     out_mp3: Path,
     *,
     rate: str = "+0%",
+    pitch: str = "+0Hz",
     max_retries: int = 5,
 ) -> Optional[Path]:
     return asyncio.run(
-        synthesize_text_async(text, voice, out_mp3, rate=rate, max_retries=max_retries)
+        synthesize_text_async(
+            text,
+            voice,
+            out_mp3,
+            rate=rate,
+            pitch=pitch,
+            max_retries=max_retries,
+        )
     )
 
 

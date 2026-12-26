@@ -1,13 +1,13 @@
-/* ViDub Live injected YouTube controls & Vietnamese subtitle overlay */
+/* ViDub Live v3 injected YouTube controls, draggable bilingual subtitles & Pause-to-Ask modal */
 
-.vidub-yt-btn {
+.vidub-yt-btn,
+.vidub-yt-icon-btn {
   display: inline-flex !important;
   align-items: center;
   justify-content: center;
   gap: 5px;
   height: 100%;
-  padding: 0 10px;
-  margin-right: 4px;
+  padding: 0 4px;
   border: none;
   background: transparent;
   color: #f1f5f9;
@@ -19,19 +19,37 @@
   transition: color 0.15s ease, transform 0.12s ease;
 }
 
-.vidub-yt-btn:hover {
+.vidub-yt-btn {
+  padding: 0 6px 0 10px;
+}
+
+.vidub-yt-btn:hover,
+.vidub-yt-icon-btn:hover {
   color: #a5b4fc;
 }
 
-.vidub-yt-btn .vidub-btn-pill {
+.vidub-yt-btn .vidub-btn-pill,
+.vidub-yt-icon-btn .vidub-icon-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.72);
   border: 1px solid rgba(148, 163, 184, 0.45);
   transition: all 0.18s ease;
+}
+
+.vidub-yt-icon-btn .vidub-icon-pill {
+  padding: 4px 7px;
+  font-size: 12px;
+  line-height: 1.1;
+}
+
+.vidub-yt-icon-btn:hover .vidub-icon-pill {
+  background: rgba(99, 102, 241, 0.35);
+  border-color: rgba(129, 140, 248, 0.85);
 }
 
 .vidub-yt-btn.active .vidub-btn-pill {
@@ -53,28 +71,105 @@
   50% { opacity: 0.65; }
 }
 
-/* Status Toast inside Player */
+/* Progress HUD inside Player */
 .vidub-toast {
   position: absolute;
   top: 14px;
   right: 14px;
   z-index: 60;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(11, 15, 23, 0.86);
+  background: rgba(11, 15, 23, 0.9);
   backdrop-filter: blur(8px);
-  border: 1px solid rgba(99, 102, 241, 0.45);
+  border: 1px solid rgba(99, 102, 241, 0.48);
   color: #f1f5f9;
   font-family: "Segoe UI", Roboto, system-ui, sans-serif;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
+  min-width: 260px;
   max-width: min(560px, calc(100% - 28px));
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   transition: opacity 0.25s ease, transform 0.25s ease;
   pointer-events: auto;
+}
+
+.vidub-toast-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vidub-toast-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.vidub-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.vidub-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+
+.vidub-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6366f1, #06b6d4, #6366f1);
+  background-size: 200% 100%;
+  transition: width 0.35s ease;
+  animation: vidubProgressShimmer 2.2s linear infinite;
+}
+
+.vidub-progress-fill.done {
+  background: #10b981;
+  animation: none;
+}
+
+.vidub-progress-fill.paused {
+  background: #0ea5e9;
+  animation: none;
+}
+
+.vidub-progress-track.hidden,
+.vidub-toast-action.hidden {
+  display: none !important;
+}
+
+@keyframes vidubProgressShimmer {
+  0% { background-position: 0% 0%; }
+  100% { background-position: 200% 0%; }
+}
+
+/* Covered-Range Timeline Overlay on YouTube .ytp-progress-bar */
+.vidub-timeline-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 38;
+}
+
+.vidub-timeline-seg {
+  position: absolute;
+  bottom: 0;
+  height: 3px;
+  background: rgba(6, 182, 212, 0.85);
+  box-shadow: 0 0 6px rgba(99, 102, 241, 0.65);
+  border-radius: 2px;
+  pointer-events: none;
 }
 
 .vidub-toast.hidden {
@@ -116,36 +211,363 @@
   color: #fff;
 }
 
-/* Synced Vietnamese Subtitle Overlay */
+/* Synced Bilingual Draggable Subtitle Overlay */
 .vidub-sub-overlay {
   position: absolute;
   left: 50%;
   bottom: 72px;
   transform: translateX(-50%);
-  max-width: 82%;
+  max-width: 84%;
   z-index: 55;
-  padding: 7px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 16px;
   border-radius: 10px;
-  background: rgba(11, 15, 23, 0.8);
+  background: rgba(11, 15, 23, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.18);
   color: #ffffff;
   font-family: "Segoe UI", Roboto, system-ui, sans-serif;
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.38;
   text-align: center;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
-  pointer-events: none;
-  transition: opacity 0.16s ease;
+  pointer-events: auto;
+  user-select: none;
+  transition: opacity 0.16s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .vidub-sub-overlay.hidden {
   opacity: 0;
+  pointer-events: none;
+}
+
+.vidub-sub-overlay.dragging {
+  border-color: rgba(99, 102, 241, 0.9);
+  box-shadow: 0 0 18px rgba(99, 102, 241, 0.45);
+}
+
+.vidub-sub-overlay.replay-mode {
+  border-color: rgba(245, 158, 11, 0.85);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.35);
+}
+
+.vidub-sub-controls {
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.vidub-sub-overlay:hover .vidub-sub-controls,
+.vidub-sub-overlay.dragging .vidub-sub-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vidub-sub-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: ns-resize;
+  letter-spacing: -1px;
+}
+
+.vidub-sub-drag-handle:hover {
+  color: #e2e8f0;
+}
+
+.vidub-sub-ctrl-btn {
+  border: none;
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.25;
+}
+
+.vidub-sub-ctrl-btn:hover {
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+.vidub-sub-vi {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: #ffffff;
+}
+
+.vidub-sub-en {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.32;
+  color: #cbd5e1;
+}
+
+.vidub-sub-en.hidden {
+  display: none;
+}
+
+/* Multimodal Pause-to-Ask Floating Card */
+.vidub-ask-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(520px, calc(100% - 28px));
+  max-height: calc(100% - 36px);
+  overflow-y: auto;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(11, 15, 23, 0.94);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(99, 102, 241, 0.55);
+  color: #f1f5f9;
+  font-family: "Segoe UI", Roboto, system-ui, sans-serif;
+  font-size: 13px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+
+.vidub-ask-overlay.hidden {
+  display: none;
+}
+
+.vidub-ask-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vidub-ask-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.vidub-ask-close {
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vidub-ask-close:hover {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: rgba(239, 68, 68, 0.7);
+  color: #fecaca;
+}
+
+.vidub-ask-frame-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.vidub-ask-thumb {
+  width: 96px;
+  height: 54px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  flex-shrink: 0;
+}
+
+.vidub-ask-thumb.hidden {
+  display: none;
+}
+
+.vidub-ask-frame-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.vidub-ask-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vidub-ask-chip {
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  background: rgba(30, 41, 59, 0.82);
+  color: #c7d2fe;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.vidub-ask-chip:hover {
+  background: rgba(99, 102, 241, 0.4);
+  color: #ffffff;
+}
+
+.vidub-ask-form {
+  display: flex;
+  gap: 8px;
+}
+
+.vidub-ask-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.95);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.vidub-ask-input:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+}
+
+.vidub-ask-send {
+  border: none;
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: linear-gradient(135deg, #6366f1, #06b6d4);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vidub-ask-send:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.vidub-ask-answer {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(6, 182, 212, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vidub-ask-answer.hidden {
+  display: none;
+}
+
+.vidub-ask-answer.error {
+  border-color: rgba(239, 68, 68, 0.6);
+  color: #fecaca;
+}
+
+.vidub-ask-answer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vidub-ask-meta {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.vidub-ask-audio-btn {
+  border: 1px solid rgba(99, 102, 241, 0.5);
+  background: rgba(49, 46, 129, 0.55);
+  color: #e0e7ff;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vidub-ask-audio-btn.hidden {
+  display: none;
+}
+
+.vidub-ask-answer-text {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #f1f5f9;
+  white-space: pre-wrap;
+}
+
+.vidub-ask-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.vidub-ask-resume {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.92);
+  color: #f8fafc;
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vidub-ask-resume:hover {
+  background: #4f46e5;
+  border-color: #6366f1;
 }
 
 @media (max-width: 900px) {
   .vidub-sub-overlay {
-    font-size: 15px;
     bottom: 58px;
     padding: 5px 12px;
+  }
+  .vidub-sub-vi {
+    font-size: 15px;
+  }
+  .vidub-sub-en {
+    font-size: 12.5px;
   }
 }

@@ -1,5 +1,23 @@
 const DEFAULT_SERVER_URL = "http://127.0.0.1:8000";
 
+const tabLiveStates = new Map(); // tabId -> live state snapshot
+let lastActiveTabId = null;
+
+if (
+  typeof chrome !== "undefined" &&
+  chrome.tabs &&
+  chrome.tabs.onRemoved &&
+  typeof chrome.tabs.onRemoved.addListener === "function"
+) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    tabLiveStates.delete(tabId);
+    if (lastActiveTabId === tabId) {
+      const remaining = Array.from(tabLiveStates.keys());
+      lastActiveTabId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+    }
+  });
+}
+
 function normalizeServerUrl(url) {
   let cleaned = String(url || DEFAULT_SERVER_URL).trim().replace(/\/+$/, "");
   if (!cleaned) return DEFAULT_SERVER_URL;
@@ -65,7 +83,248 @@ async function makeHttpError(resp) {
   return err;
 }
 
-async function handleMessage(msg) {
+function captureVisibleTabAsync(windowId, options) {
+  return new Promise((resolve, reject) => {
+    if (!chrome.tabs || typeof chrome.tabs.captureVisibleTab !== "function") {
+      reject(new Error("Trình duyệt không hỗ trợ chụp khung hình tab."));
+      return;
+    }
+    let settled = false;
+    const done = (val) => {
+      if (!settled) {
+        settled = true;
+        resolve(val);
+      }
+    };
+    const fail = (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+    try {
+      const maybePromise = chrome.tabs.captureVisibleTab(windowId, options, (dataUrl) => {
+        if (chrome.runtime && chrome.runtime.lastError) {
+          fail(new Error(chrome.runtime.lastError.message));
+        } else if (dataUrl) {
+          done(dataUrl);
+        } else {
+          fail(new Error("Không chụp được khung hình tab."));
+        }
+      });
+      if (maybePromise && typeof maybePromise.then === "function") {
+        maybePromise.then(
+          (val) => {
+            if (val) done(val);
+            else fail(new Error("Không chụp được khung hình tab."));
+          },
+          fail
+        );
+      }
+    } catch (err) {
+      try {
+        const p = chrome.tabs.captureVisibleTab(windowId, options);
+        if (p && typeof p.then === "function") {
+          p.then(done, fail);
+        } else {
+          fail(err);
+        }
+      } catch (err2) {
+        fail(err2);
+      }
+    }
+  });
+}
+
+function queryActiveTabAsync() {
+  return new Promise((resolve) => {
+    if (!chrome.tabs || typeof chrome.tabs.query !== "function") {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    const finish = (tabs) => {
+      if (!settled) {
+        settled = true;
+        resolve(Array.isArray(tabs) && tabs.length > 0 ? tabs[0] : null);
+      }
+    };
+    try {
+      const maybePromise = chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        if (chrome.runtime && chrome.runtime.lastError) {
+          finish(null);
+        } else {
+          finish(tabs);
+        }
+      });
+      if (maybePromise && typeof maybePromise.then === "function") {
+        maybePromise.then(finish, () => finish(null));
+      }
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+function tabsSendMessageAsync(tabId, payload) {
+  return new Promise((resolve, reject) => {
+    if (!chrome.tabs || typeof chrome.tabs.sendMessage !== "function") {
+      reject(new Error("Không thể gửi lệnh tới tab YouTube."));
+      return;
+    }
+    let settled = false;
+    const done = (val) => {
+      if (!settled) {
+        settled = true;
+        resolve(val);
+      }
+    };
+    const fail = (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+    try {
+      const maybePromise = chrome.tabs.sendMessage(tabId, payload, (resp) => {
+        if (chrome.runtime && chrome.runtime.lastError) {
+          fail(new Error(chrome.runtime.lastError.message));
+        } else {
+          done(resp || { ok: true });
+        }
+      });
+      if (maybePromise && typeof maybePromise.then === "function") {
+        maybePromise.then(done, fail);
+      }
+    } catch (err) {
+      fail(err);
+    }
+  });
+}
+
+function broadcastSidePanelState(tabId, state) {
+  if (!chrome.runtime || typeof chrome.runtime.sendMessage !== "function") return;
+  try {
+    const maybePromise = chrome.runtime.sendMessage(
+      { type: "VIDUB_SIDEPANEL_STATE", tabId, state },
+      () => {
+        // Consume lastError when Side Panel is closed (no receiver)
+        if (chrome.runtime && chrome.runtime.lastError) {
+          // Intentionally ignored
+        }
+      }
+    );
+    if (maybePromise && typeof maybePromise.catch === "function") {
+      maybePromise.catch(() => {});
+    }
+  } catch {
+    // Ignore when no sidepanel listener is active
+  }
+}
+
+async function handleMessage(msg, sender) {
+  // Handle local extension/tab coordination messages without touching storage/network
+  switch (msg.type) {
+    case "VIDUB_CAPTURE_TAB": {
+      const winId =
+        msg.windowId !== undefined
+          ? msg.windowId
+          : sender && sender.tab && sender.tab.windowId !== undefined
+            ? sender.tab.windowId
+            : undefined;
+      const dataUrl = await captureVisibleTabAsync(winId, { format: "jpeg", quality: 75 });
+      return { ok: true, dataUrl };
+    }
+
+    case "VIDUB_OPEN_SIDEPANEL": {
+      let tabId = msg.tabId ?? (sender && sender.tab ? sender.tab.id : null);
+      let windowId = msg.windowId ?? (sender && sender.tab ? sender.tab.windowId : null);
+      if (tabId == null) {
+        const activeTab = await queryActiveTabAsync();
+        if (activeTab) {
+          tabId = activeTab.id;
+          if (windowId == null) windowId = activeTab.windowId;
+        }
+      }
+      if (tabId == null) tabId = lastActiveTabId;
+      if (!chrome.sidePanel || typeof chrome.sidePanel.open !== "function") {
+        throw new Error("Trình duyệt chưa hỗ trợ Chrome Side Panel (cần Chrome 116+).");
+      }
+      const openOpts = tabId != null ? { tabId } : windowId != null ? { windowId } : {};
+      await chrome.sidePanel.open(openOpts);
+      return { ok: true, tabId };
+    }
+
+    case "VIDUB_SIDEPANEL_UPDATE": {
+      const tabId = msg.tabId ?? (sender && sender.tab && sender.tab.id != null ? sender.tab.id : 0);
+      const nextState = msg.state || null;
+      if (nextState) {
+        tabLiveStates.set(tabId, nextState);
+        const currentLast = lastActiveTabId != null ? tabLiveStates.get(lastActiveTabId) : null;
+        const shouldPromote =
+          lastActiveTabId === null ||
+          lastActiveTabId === tabId ||
+          Boolean(nextState.active) ||
+          !currentLast ||
+          !currentLast.active;
+        if (shouldPromote) {
+          lastActiveTabId = tabId;
+          broadcastSidePanelState(tabId, nextState);
+        }
+      } else {
+        tabLiveStates.delete(tabId);
+        if (lastActiveTabId === tabId) {
+          broadcastSidePanelState(tabId, null);
+        }
+      }
+      return { ok: true, tabId };
+    }
+
+    case "VIDUB_SIDEPANEL_GET_STATE":
+    case "VIDUB_GET_ACTIVE_STATE": {
+      let targetTabId = msg.tabId ?? null;
+      if (targetTabId != null && !tabLiveStates.has(targetTabId)) {
+        targetTabId = null;
+      }
+      if (targetTabId == null && lastActiveTabId != null && tabLiveStates.has(lastActiveTabId)) {
+        targetTabId = lastActiveTabId;
+      }
+      if (targetTabId == null && tabLiveStates.size > 0) {
+        const keys = Array.from(tabLiveStates.keys());
+        targetTabId = keys[keys.length - 1];
+      }
+      return {
+        ok: true,
+        tabId: targetTabId,
+        state: targetTabId != null ? tabLiveStates.get(targetTabId) || null : null,
+      };
+    }
+
+    case "VIDUB_SIDEPANEL_JUMP": {
+      let targetTabId = msg.tabId ?? lastActiveTabId;
+      if (targetTabId == null && tabLiveStates.size > 0) {
+        const keys = Array.from(tabLiveStates.keys());
+        targetTabId = keys[keys.length - 1];
+      }
+      if (targetTabId == null) {
+        throw new Error("Không tìm thấy tab YouTube đang mở ViDub Live.");
+      }
+      const jumpTime = Number(msg.time);
+      if (!Number.isFinite(jumpTime) || jumpTime < 0) {
+        throw new Error("Mốc thời gian không hợp lệ.");
+      }
+      await tabsSendMessageAsync(targetTabId, {
+        type: "VIDUB_JUMP_TO_TIME",
+        time: jumpTime,
+        cueId: msg.cueId || null,
+      });
+      return { ok: true, tabId: targetTabId };
+    }
+
+    default:
+      break;
+  }
+
   const serverUrl = await getServerUrl(msg.serverUrl);
 
   try {
@@ -149,6 +408,58 @@ async function handleMessage(msg) {
         return { ok: true, data };
       }
 
+      case "VIDUB_FULL_PROCESS": {
+        const sid = encodeURIComponent(msg.sessionId);
+        const resp = await fetchWithTimeout(
+          `${serverUrl}/api/live/sessions/${sid}/full-process`,
+          { method: "POST" },
+          15000
+        );
+        if (!resp.ok) throw await makeHttpError(resp);
+        return { ok: true, data: await resp.json() };
+      }
+
+      case "VIDUB_RESET_CACHE": {
+        const sid = encodeURIComponent(msg.sessionId);
+        const resp = await fetchWithTimeout(
+          `${serverUrl}/api/live/sessions/${sid}/reset-cache`,
+          { method: "POST" },
+          15000
+        );
+        if (!resp.ok) throw await makeHttpError(resp);
+        return { ok: true, data: await resp.json() };
+      }
+
+      case "VIDUB_ASK": {
+        const sid = encodeURIComponent(msg.sessionId);
+        const resp = await fetchWithTimeout(
+          `${serverUrl}/api/live/sessions/${sid}/ask`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(msg.payload || {}),
+          },
+          45000
+        );
+        if (!resp.ok) throw await makeHttpError(resp);
+        return { ok: true, data: await resp.json() };
+      }
+
+      case "VIDUB_SUMMARIZE": {
+        const sid = encodeURIComponent(msg.sessionId);
+        const resp = await fetchWithTimeout(
+          `${serverUrl}/api/live/sessions/${sid}/summarize`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(msg.payload || {}),
+          },
+          45000
+        );
+        if (!resp.ok) throw await makeHttpError(resp);
+        return { ok: true, data: await resp.json() };
+      }
+
       default:
         throw new Error(`Không hỗ trợ lệnh: ${msg.type}`);
     }
@@ -160,9 +471,9 @@ async function handleMessage(msg) {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type || !msg.type.startsWith("VIDUB_")) return false;
-  handleMessage(msg)
+  handleMessage(msg, sender)
     .then((result) => sendResponse(result))
     .catch((err) => {
       const message = err && err.message ? err.message : String(err);

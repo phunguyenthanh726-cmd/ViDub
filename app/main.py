@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import mimetypes
 import re
+import tempfile
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import (
     ALLOWED_MEDIA_EXTENSIONS,
+    DEFAULT_GROQ_API_KEY,
     DEFAULT_LLM_API_KEY,
     DEFAULT_LLM_BASE_URL,
     DEFAULT_LLM_MODEL,
@@ -32,8 +35,13 @@ from app.config import (
 from app.jobs import JobManager
 from app.models import (
     DubOptions,
+    LiveAskRequest,
+    LiveAskResponse,
     LiveSeekRequest,
     LiveSessionCreateRequest,
+    LiveSummarizeRequest,
+    LiveSummarizeResponse,
+    LiveSummaryItem,
     RedubRequest,
     UrlJobRequest,
     VoicePreviewRequest,
@@ -41,7 +49,8 @@ from app.models import (
 from app.services.downloader import validate_video_url
 from app.services.live_session import LiveSessionManager
 from app.services.pipeline import run_dub_pipeline, run_redub_pipeline
-from app.services.tts import get_or_create_voice_preview_async
+from app.services.translator import answer_live_question, summarize_live_transcript
+from app.services.tts import get_or_create_voice_preview_async, synthesize_text
 
 
 def _sanitize_filename(filename: str) -> str:
@@ -76,7 +85,7 @@ def create_app(
 
     app = FastAPI(
         title="ViDub — English-to-Vietnamese Video Dubbing",
-        version="2.0.0",
+        version="3.0.0",
         lifespan=_lifespan,
     )
     app.add_middleware(
@@ -131,6 +140,7 @@ def create_app(
             "default_llm_model": DEFAULT_LLM_MODEL,
             "llm_presets": LLM_PRESETS,
             "has_env_llm_key": bool(DEFAULT_LLM_API_KEY),
+            "has_env_groq_key": bool(DEFAULT_GROQ_API_KEY),
             "extension_dir": str(PROJECT_ROOT / "extension"),
             "allowed_extensions": sorted(ALLOWED_MEDIA_EXTENSIONS),
             "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
@@ -142,8 +152,9 @@ def create_app(
     async def live_health() -> dict:
         return {
             "ok": True,
-            "version": "2.0.0",
+            "version": "3.1.0",
             "has_env_llm_key": bool(DEFAULT_LLM_API_KEY),
+            "has_env_groq_key": bool(DEFAULT_GROQ_API_KEY),
             "voices": VIETNAMESE_VOICES,
             "whisper_models": WHISPER_MODELS,
             "llm_presets": LLM_PRESETS,
@@ -243,6 +254,22 @@ def create_app(
             "cues": cues,
         }
 
+    @app.post("/api/live/sessions/{session_id}/full-process")
+    async def enable_full_process(session_id: str) -> dict:
+        session = app.state.live_manager.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên thuyết minh trực tiếp.")
+        info = session.enable_full_video_mode()
+        return {"session": info.model_dump()}
+
+    @app.post("/api/live/sessions/{session_id}/reset-cache")
+    async def reset_live_session_cache(session_id: str) -> dict:
+        session = app.state.live_manager.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên thuyết minh trực tiếp.")
+        info = session.reset_cache()
+        return {"session": info.model_dump(), "cues": []}
+
     @app.get("/api/live/sessions/{session_id}/cues/{cue_id}/audio")
     async def get_live_cue_audio(session_id: str, cue_id: str) -> FileResponse:
         session = app.state.live_manager.get_session(session_id)
@@ -259,6 +286,105 @@ def create_app(
         if not closed:
             raise HTTPException(status_code=404, detail="Không tìm thấy phiên thuyết minh trực tiếp.")
         return {"closed": True, "session_id": session_id}
+
+    @app.post("/api/live/sessions/{session_id}/ask")
+    async def ask_live_session(session_id: str, req: LiveAskRequest) -> dict:
+        session = app.state.live_manager.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên thuyết minh trực tiếp.")
+
+        info = session.snapshot()
+        context_cues = session.get_context_window(req.current_time, lookback_sec=65.0)
+        context_lines = [
+            {
+                "start": c.start,
+                "end": c.end,
+                "text_en": c.text_en,
+                "text_vi": c.text_vi,
+            }
+            for c in context_cues
+        ]
+
+        llm_api_key = req.llm_api_key or session.req.llm_api_key
+        llm_base_url = req.llm_base_url or session.req.llm_base_url
+        llm_model = req.llm_model or session.req.llm_model
+
+        try:
+            answer_vi, used_image = await asyncio.to_thread(
+                answer_live_question,
+                question=req.question,
+                video_title=info.title,
+                context_lines=context_lines,
+                image_base64=req.image_base64,
+                llm_api_key=llm_api_key,
+                llm_base_url=llm_base_url,
+                llm_model=llm_model,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Không thể hỏi AI: {exc}") from exc
+
+        audio_base64: Optional[str] = None
+        if req.speak_answer and answer_vi.strip():
+            target_voice = req.voice or session.req.voice
+            try:
+                def _synth_answer_b64() -> Optional[str]:
+                    with tempfile.TemporaryDirectory(prefix="vidub_ask_tts_") as tmp_dir:
+                        out_mp3 = Path(tmp_dir) / "answer.mp3"
+                        produced = synthesize_text(answer_vi, target_voice, out_mp3, max_retries=2)
+                        if produced and produced.exists() and produced.stat().st_size > 0:
+                            return base64.b64encode(produced.read_bytes()).decode("ascii")
+                    return None
+
+                audio_base64 = await asyncio.to_thread(_synth_answer_b64)
+            except Exception:
+                audio_base64 = None
+
+        return LiveAskResponse(
+            answer_vi=answer_vi,
+            audio_base64=audio_base64,
+            used_image=used_image,
+            context_cues_used=len(context_cues),
+        ).model_dump()
+
+    @app.post("/api/live/sessions/{session_id}/summarize")
+    async def summarize_live_session(session_id: str, req: LiveSummarizeRequest) -> dict:
+        session = app.state.live_manager.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên thuyết minh trực tiếp.")
+
+        info = session.snapshot()
+        cues = session.get_all_cues_for_summary(up_to_time=req.up_to_time)
+        llm_api_key = req.llm_api_key or session.req.llm_api_key
+        llm_base_url = req.llm_base_url or session.req.llm_base_url
+        llm_model = req.llm_model or session.req.llm_model
+
+        try:
+            overview, raw_chapters = await asyncio.to_thread(
+                summarize_live_transcript,
+                video_title=info.title,
+                cues=cues,
+                llm_api_key=llm_api_key,
+                llm_base_url=llm_base_url,
+                llm_model=llm_model,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Không thể tóm tắt video: {exc}") from exc
+
+        chapters = [
+            LiveSummaryItem(
+                timestamp=float(ch.get("timestamp", 0.0)),
+                title=str(ch.get("title") or ""),
+                summary=str(ch.get("summary") or ""),
+            )
+            for ch in raw_chapters
+        ]
+        return LiveSummarizeResponse(
+            overview=overview,
+            chapters=chapters,
+            cues_covered=len(cues),
+        ).model_dump()
 
     @app.post("/api/live/sessions/{session_id}/export")
     async def export_live_session(session_id: str, request: Request) -> dict:
